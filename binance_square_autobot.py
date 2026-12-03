@@ -1389,9 +1389,17 @@ def extract_urls_from_publish_result(pub_result: Dict[str, object]) -> Tuple[Opt
                 post_url = clean_url(m_post.group(1))
 
     if not post_url and stdout:
-        m_id = re.search(r'"(?:id|contentId|postId)"\s*:\s*"?(\d{12,25})"?', stdout)
+        m_id = re.search(
+            r'(?:(?:^|\s)ID\s*:\s*|/cpos/|"(?:id|contentId|postId)"\s*:\s*"?)(\d{10,25})',
+            stdout,
+            re.IGNORECASE | re.MULTILINE,
+        )
         if m_id:
             post_url = f"{SQUARE_POST_BASE_URL}{m_id.group(1)}"
+        else:
+            m_link = re.search(r"Link\s*:\s*(https?://[^\s\"'<>]+)", stdout, re.IGNORECASE)
+            if m_link:
+                post_url = clean_url(m_link.group(1))
 
     final_post_url = (
         clean_url(post_url)
@@ -1399,7 +1407,6 @@ def extract_urls_from_publish_result(pub_result: Dict[str, object]) -> Tuple[Opt
         else PROFILE_FALLBACK_URL
     )
     return image_url, final_post_url
-
 
 def publish_to_binance_square(
     post_text: str,
