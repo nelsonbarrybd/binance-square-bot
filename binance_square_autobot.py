@@ -480,35 +480,33 @@ def build_locked_coin_analysis(
     swing_low = min(lows[-16:])
     swing_high = max(highs[-16:])
 
-    # ATR-সুরক্ষিত লেভেল ক্যালকুলেশন (প্যারাবোলিক কয়েনেও কখনো ক্র্যাশ করবে না)
+    # ATR-সুরক্ষিত ও মিনিমাম 1.55x R:R লকড লেভেল ক্যালকুলেশন
     if is_bullish:
-        demand_support = swing_low if swing_low < last_price * 0.985 else (last_price - 1.2 * atr)
-        stop_loss = min(demand_support * 0.992, last_price - 1.1 * atr)
-        if swing_high > last_price * 1.018:
-            tp1 = swing_high
-            tp2 = swing_high + 1.3 * atr
-            supply_resistance = swing_high
-        else:
-            tp1 = last_price + 1.6 * atr
-            tp2 = last_price + 3.0 * atr
-            supply_resistance = tp1
-        entry_zone = f"{format_price(max(demand_support, last_price - 0.5 * atr))} - {format_price(last_price)}"
+        raw_support = swing_low if swing_low < last_price * 0.988 else (last_price - 1.1 * atr)
+        demand_support = max(raw_support, last_price - 2.0 * atr)
+        stop_loss = min(demand_support * 0.994, last_price - 0.9 * atr)
+        risk = max(last_price - stop_loss, last_price * 0.008)
+        min_tp1 = last_price + 1.55 * risk
+        tp1 = swing_high if swing_high >= min_tp1 else min_tp1
+        tp2 = max(tp1 + 1.1 * risk, last_price + 2.6 * risk)
+        supply_resistance = tp1
+        entry_zone = f"{format_price(max(demand_support, last_price - 0.45 * atr))} - {format_price(last_price)}"
         assert stop_loss < last_price < tp1 < tp2
     else:
-        supply_resistance = swing_high if swing_high > last_price * 1.015 else (last_price + 1.2 * atr)
-        stop_loss = max(supply_resistance * 1.008, last_price + 1.1 * atr)
-        if swing_low < last_price * 0.982:
-            tp1 = swing_low
-            tp2 = max(swing_low - 1.3 * atr, swing_low * 0.85)
-            demand_support = swing_low
-        else:
-            tp1 = max(last_price - 1.6 * atr, last_price * 0.85)
-            tp2 = max(last_price - 3.0 * atr, last_price * 0.72)
-            demand_support = tp1
-        entry_zone = f"{format_price(last_price)} - {format_price(min(supply_resistance, last_price + 0.5 * atr))}"
+        raw_resistance = swing_high if swing_high > last_price * 1.012 else (last_price + 1.1 * atr)
+        supply_resistance = min(raw_resistance, last_price + 2.0 * atr)
+        stop_loss = max(supply_resistance * 1.006, last_price + 0.9 * atr)
+        risk = max(stop_loss - last_price, last_price * 0.008)
+        if last_price - 1.55 * risk <= last_price * 0.25:
+            stop_loss = last_price * 1.04
+            risk = stop_loss - last_price
+        min_tp1 = last_price - 1.55 * risk
+        tp1 = swing_low if swing_low <= min_tp1 else min_tp1
+        tp2 = max(min(tp1 - 1.1 * risk, last_price - 2.6 * risk), tp1 * 0.75)
+        demand_support = tp1
+        entry_zone = f"{format_price(last_price)} - {format_price(min(supply_resistance, last_price + 0.45 * atr))}"
         assert tp2 < tp1 < last_price < stop_loss
 
-    risk = max(abs(last_price - stop_loss), 1e-12)
     reward = abs(tp1 - last_price)
     rr_ratio = round(reward / risk, 2)
 
@@ -1056,12 +1054,12 @@ def generate_structured_copy_llm(system_prompt: str, user_prompt: str) -> Option
         '"x_text" must be a punchy, complete-sentence tweet under 195 characters (no URLs, no hashtags).'
     )
 
-    # ১. Google Gemini API (Primary)
+    # ১. Google Gemini API (Primary - x-goog-api-key header for AQ. keys)
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if gemini_key:
         for model in GEMINI_MODELS:
             try:
-                url = f"{GEMINI_API_BASE}/{model}:generateContent?key={urllib.parse.quote(gemini_key)}"
+                url = f"{GEMINI_API_BASE}/{model}:generateContent"
                 payload = json.dumps({
                     "systemInstruction": {"parts": [{"text": full_system}]},
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -1071,13 +1069,26 @@ def generate_structured_copy_llm(system_prompt: str, user_prompt: str) -> Option
                         "responseMimeType": "application/json",
                     },
                 }).encode("utf-8")
-                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+                req = urllib.request.Request(
+                    url,
+                    data=payload,
+                    headers={
+                        "Content-Type": "application/json",
+                        "x-goog-api-key": gemini_key,
+                    },
+                    method="POST",
+                )
                 with urllib.request.urlopen(req, timeout=22) as resp:
                     res = json.loads(resp.read().decode("utf-8"))
                     txt = res["candidates"][0]["content"]["parts"][0]["text"]
                     parsed = parse_llm_json_response(txt)
                     if parsed:
+                        print(f"[LLM] Success via Gemini ({model})")
                         return parsed
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="ignore")[:250]
+                print(f"[WARN] Gemini ({model}) HTTP {exc.code}: {err_body}")
+                continue
             except Exception as exc:
                 print(f"[WARN] Gemini ({model}) skipped: {exc}")
                 continue
