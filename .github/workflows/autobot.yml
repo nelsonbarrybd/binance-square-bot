@@ -59,10 +59,15 @@ jobs:
           pip install matplotlib numpy
 
       - name: Download Official Binance Square Skill Scripts
+        uses: actions/checkout@v4
+        with:
+          repository: binance/binance-skills-hub
+          path: temp-hub
+
+      - name: Prepare Binance Square Skill Scripts
         run: |
-          rm -rf square-post temp-hub
+          rm -rf square-post
           mkdir -p square-post
-          git clone --depth 1 [https://github.com/binance/binance-skills-hub.git](https://github.com/binance/binance-skills-hub.git) temp-hub
           cp -r temp-hub/skills/binance/square-post/* square-post/
           rm -rf temp-hub
           ls -la square-post/scripts
