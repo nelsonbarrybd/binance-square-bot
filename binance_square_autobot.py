@@ -64,12 +64,12 @@ SQUARE_POST_BASE_URL = SCHEME + ".".join(["www", "binance", "com"]) + "/square/p
 PROFILE_FALLBACK_URL = SCHEME + ".".join(["www", "binance", "com"]) + "/en/square/profile/alphapulse_io"
 
 GEMINI_MODELS = [
-    os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
-    "gemini-2.0-flash",
+    "gemini-3.8-flash",
+    "gemini-3.5-flash-lite",
 ]
 CF_TEXT_MODELS = [
     os.environ.get("CF_TEXT_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
-    "@cf/meta/llama-3.1-8b-instruct-fp8",
+    "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 ]
 
 CRYPTO_RSS_FEEDS = [
