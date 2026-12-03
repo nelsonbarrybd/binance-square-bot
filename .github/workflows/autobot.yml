@@ -1,20 +1,18 @@
-name: Binance Square V5 High-Reach Narrative Bot
+name: Binance Square V6.1 Orderflow & Radar Bot
 
 on:
   schedule:
-    # ১. Asian Session Momentum (02:20 UTC -> সকাল ০৮:২০ BST)
-    - cron: '20 2 * * *'
-    # ২. London Open Liquidity (08:35 UTC -> দুপুর ০২:৩৫ BST)
-    - cron: '35 8 * * *'
-    # ৩. US & London Overlap Peak (14:40 UTC -> রাত ০৮:৪০ BST)
-    - cron: '40 14 * * *'
-    # ৪. Late US / Daily Close Setup (20:50 UTC -> রাত ০২:৫০ BST)
-    - cron: '50 20 * * *'
+    # ১. Asian Session Momentum (02:15 UTC -> সকাল ০৮:১৫ BST)
+    - cron: '15 2 * * *'
+    # ২. London Open Liquidity (08:25 UTC -> দুপুর ০২:২৫ BST)
+    - cron: '25 8 * * *'
+    # ৩. US & London Overlap Peak (14:35 UTC -> রাত ০৮:৩৫ BST)
+    - cron: '35 14 * * *'
 
   workflow_dispatch:
     inputs:
       force_format:
-        description: 'Optional pillar (BREAKING_NEWS_TAKE, HIGH_CONVICTION_CHART, TRADING_PSYCHOLOGY, COMMUNITY_DEBATE)'
+        description: 'Optional pillar (FUTURES_ORDERFLOW_SETUP, TOP3_MARKET_RADAR, CATALYST_OR_DEBATE)'
         required: false
         default: ''
 
@@ -33,8 +31,8 @@ jobs:
       - name: Anti-Bot Random Timing Jitter (Scheduled Runs Only)
         if: github.event_name == 'schedule'
         run: |
-          DELAY=$((RANDOM % 480))
-          echo "Waiting ${DELAY}s for natural human posting cadence..."
+          DELAY=$((RANDOM % 420))
+          echo "Waiting ${DELAY}s for natural cadence..."
           sleep "$DELAY"
 
       - name: Set up Python 3.11
@@ -51,9 +49,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: bot_memory.json
-          key: square-bot-memory-v5-${{ github.run_id }}
+          key: square-bot-memory-v61-${{ github.run_id }}
           restore-keys: |
-            square-bot-memory-v5-
+            square-bot-memory-v61-
 
       - name: Install Python Chart Libraries
         run: |
@@ -64,16 +62,18 @@ jobs:
         run: |
           rm -rf square-post temp-hub
           mkdir -p square-post
-          git clone --depth 1 https://github.com/binance/binance-skills-hub.git temp-hub
+          git clone --depth 1 [https://github.com/binance/binance-skills-hub.git](https://github.com/binance/binance-skills-hub.git) temp-hub
           cp -r temp-hub/skills/binance/square-post/* square-post/
           rm -rf temp-hub
           ls -la square-post/scripts
 
-      - name: Generate & Publish High-Reach Post
+      - name: Generate & Publish V6.1 Post
         env:
           BINANCE_SQUARE_OPENAPI_KEY: ${{ secrets.BINANCE_SQUARE_OPENAPI_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_TEXT_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
@@ -91,4 +91,4 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: bot_memory.json
-          key: square-bot-memory-v5-${{ github.run_id }}
+          key: square-bot-memory-v61-${{ github.run_id }}
