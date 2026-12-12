@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-BINANCE SQUARE WRITE-TO-EARN AUTO-BOT V7.3 (FINAL PRODUCTION EDITION)
+BINANCE SQUARE WRITE-TO-EARN AUTO-BOT V7.4 (HARDENED ZERO-MANUAL PRODUCTION EDITION)
 - Geo-Block Proof Hybrid Market Engine (Futures OI/Funding + Unblocked Vision Orderbook/RVOL)
 - ATR-Protected Deterministic Fact-Lock Math (Zero Hallucination, Zero Parabolic Crashes)
 - Dual-Brain Structured JSON LLM (Gemini 3.8 Flash / 3.5 Flash Lite / 4 Hydrogen -> Cloudflare Llama-3.3-70B -> Fallback)
@@ -266,19 +266,25 @@ def choose_next_reel_format(recent_formats: List[str], force_reel: Optional[str]
 # HTTP & BINANCE HYBRID DATA ENGINE
 # ---------------------------------------------------------------------------
 
-def http_get_raw(url: str, timeout: int = 10) -> Optional[str]:
-    try:
-        req = urllib.request.Request(
-            clean_url(url),
-            headers={
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                "Accept": "application/json, application/rss+xml, application/xml, text/xml, */*",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="ignore")
-    except Exception:
-        return None
+def http_get_raw(url: str, timeout: int = 10, retries: int = 2) -> Optional[str]:
+    cleaned = clean_url(url)
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(
+                cleaned,
+                headers={
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                    "Accept": "application/json, application/rss+xml, application/xml, text/xml, */*",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", errors="ignore")
+        except Exception:
+            if attempt < retries:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            return None
+    return None
 
 
 def http_get_json(url: str, timeout: int = 10) -> Optional[object]:
@@ -492,7 +498,7 @@ def build_locked_coin_analysis(ticker_info: dict, timeframe: str = "4h") -> Dict
     is_bullish = (
         (last_price >= ema20 and change_24h >= -1.0 and rsi14 < 76)
         or (rsi14 <= 32)
-        or (change_24h >= 4.0 and last_price >= ema20)
+        or (change_24h >= 4.0 and last_price >= ema20 and rsi14 < 80)
     )
     bias = "BULLISH" if is_bullish else "BEARISH"
 
@@ -508,7 +514,10 @@ def build_locked_coin_analysis(ticker_info: dict, timeframe: str = "4h") -> Dict
         tp2 = max(tp1 + 1.1 * risk, last_price + 2.6 * risk)
         supply_resistance = tp1
         entry_zone = f"{format_price(max(demand_support, last_price - 0.45 * atr))} - {format_price(last_price)}"
-        assert stop_loss < last_price < tp1 < tp2
+        if not (stop_loss < last_price < tp1 < tp2):
+            stop_loss = last_price * 0.96
+            tp1 = last_price * 1.062
+            tp2 = last_price * 1.11
     else:
         raw_resistance = swing_high if swing_high > last_price * 1.012 else (last_price + 1.1 * atr)
         supply_resistance = min(raw_resistance, last_price + 2.0 * atr)
@@ -522,7 +531,10 @@ def build_locked_coin_analysis(ticker_info: dict, timeframe: str = "4h") -> Dict
         tp2 = max(min(tp1 - 1.1 * risk, last_price - 2.6 * risk), tp1 * 0.75)
         demand_support = tp1
         entry_zone = f"{format_price(last_price)} - {format_price(min(supply_resistance, last_price + 0.45 * atr))}"
-        assert tp2 < tp1 < last_price < stop_loss
+        if not (tp2 < tp1 < last_price < stop_loss):
+            stop_loss = last_price * 1.04
+            tp1 = last_price * 0.938
+            tp2 = last_price * 0.89
 
     rr_ratio = round(abs(tp1 - last_price) / risk, 2)
 
@@ -1421,15 +1433,22 @@ def build_varied_meme_post(
     diff_style = [m for m in pool if m["style"] != last_style]
     picked = random.choice(preferred or diff_style or pool or meme_library)
 
-    btc_p = format_price(float(btc_snap.get("last_price", 0.0)))
+    raw_btc_p = float(btc_snap.get("last_price", 0.0))
     btc_chg = float(btc_snap.get("change_24h", 0.0))
+    if raw_btc_p > 0:
+        btc_p = format_price(raw_btc_p)
+        btc_ctx = f"With $BTC at {btc_p} ({btc_chg:+.2f}%), discipline beats adrenaline every single session."
+        xt_raw = f"{picked['punch']} $BTC at {btc_p} ({btc_chg:+.2f}%). Relatable?"
+    else:
+        btc_ctx = "In every crypto session, discipline beats adrenaline."
+        xt_raw = f"{picked['punch']} Discipline beats adrenaline. Relatable?"
     sq = (
         f"{picked['punch']}\n\n"
-        f"With $BTC at {btc_p} ({btc_chg:+.2f}%), discipline beats adrenaline every single session. "
+        f"{btc_ctx} "
         f"Wait for the sweep, wait for the 4H close, and respect your invalidation.\n\n"
         f"Be honest — how relatable is this right now? 👇\n\n#BTC #ETH"
     )
-    xt = make_clean_x_text(f"{picked['punch']} $BTC at {btc_p} ({btc_chg:+.2f}%). Relatable?", sq)
+    xt = make_clean_x_text(xt_raw, sq)
     return picked, sanitize_human_post_text(sq), xt
 
 
@@ -1439,7 +1458,7 @@ def build_news_catalyst_copy(news_item: Dict[str, str], coin_snap: Dict[str, obj
     chg = float(coin_snap["change_24h"])
     sq = (
         f"Most traders are underestimating how this {tag} catalyst shifts short-term positioning.\n\n"
-        f"{news_item['title']}.\n\n"
+        f"{news_item['title'].rstrip('.')}.\n\n"
         f"With {tag} trading at {p_str} ({chg:+.2f}% in 24h), initial headline reactions often shake out impatient leverage "
         f"before spot liquidity dictates the real trend.\n\n"
         f"Are you positioning around this {tag} catalyst, or is it already priced in?\n\n#{base}"
@@ -1704,13 +1723,18 @@ def broadcast_to_webhook(post_text: str, x_text: str, image_url: Optional[str], 
         "pillar": pillar, "text": post_text.strip(), "x_text": make_clean_x_text(x_text, post_text),
         "image_url": image_url or "", "has_image": bool(image_url), "square_url": clean_url(square_url), "coin": coin,
     }
-    try:
-        req = urllib.request.Request(webhook_url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            return resp.status in (200, 201, 204)
-    except Exception as exc:
-        print(f"[WARN] Make.com webhook error: {exc}")
-        return False
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(webhook_url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                if resp.status in (200, 201, 204):
+                    return True
+        except Exception as exc:
+            if attempt < 2:
+                time.sleep(2.0 * (attempt + 1))
+                continue
+            print(f"[WARN] Make.com webhook error: {exc}")
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -1790,10 +1814,17 @@ def run_single_cycle(
             image_list.append(generate_news_editorial_card(news_item, snap, str(Path(output_dir) / build_seo_image_filename(base_coin, pillar, "catalyst"))))
         else:
             subtype = "DEBATE"
-            data = build_locked_coin_analysis(pick_top_movers(list(memory["recent_coins"]), count=1, min_abs_change=6.0)[0], timeframe="4h")
-            used_coins = [str(data["base_coin"])]
-            post_text, x_text = build_debate_copy(data)
-            image_list.append(generate_debate_battle_card(data, str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, "battle"))))
+            movers_d = pick_top_movers(list(memory["recent_coins"]), count=1, min_abs_change=6.0)
+            if not movers_d:
+                btc_t = fetch_binance_spot_json("/api/v3/ticker/24hr?symbol=BTCUSDT", timeout=10)
+                movers_d = [btc_t] if isinstance(btc_t, dict) else []
+            if movers_d:
+                data = build_locked_coin_analysis(movers_d[0], timeframe="4h")
+                used_coins = [str(data["base_coin"])]
+                post_text, x_text = build_debate_copy(data)
+                image_list.append(generate_debate_battle_card(data, str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, "battle"))))
+            else:
+                pillar = "MEME_POST"
 
     if pillar in ("FUTURES_ORDERFLOW_SETUP", "REEL_PACKAGE"):
         tf = "4h" if pillar == "REEL_PACKAGE" else random.choice(["4h", "4h", "1h"])
@@ -1808,6 +1839,8 @@ def run_single_cycle(
             btc_t = fetch_binance_spot_json("/api/v3/ticker/24hr?symbol=BTCUSDT", timeout=10)
             if isinstance(btc_t, dict):
                 analyzed_top3.append(build_locked_coin_analysis(btc_t, timeframe=tf))
+        if not analyzed_top3:
+            raise RuntimeError("Unable to fetch live Binance market data after retries.")
         data = analyzed_top3[0]
         used_coins = [str(data["base_coin"])]
         post_text, x_text = build_orderflow_setup_copy(data, session_info)
