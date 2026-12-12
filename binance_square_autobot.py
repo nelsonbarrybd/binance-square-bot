@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-BINANCE SQUARE WRITE-TO-EARN AUTO-BOT V6.1 (FINAL AUDITED PRODUCTION EDITION)
+BINANCE SQUARE WRITE-TO-EARN AUTO-BOT V7.2 (FINAL PRODUCTION EDITION)
 - Geo-Block Proof Hybrid Market Engine (Futures OI/Funding + Unblocked Vision Orderbook/RVOL)
 - ATR-Protected Deterministic Fact-Lock Math (Zero Hallucination, Zero Parabolic Crashes)
-- Dual-Brain Structured JSON LLM (Gemini 2.5/2.0 Flash -> Cloudflare Llama-3.3-70B -> Fallback)
-- 55-25-20 High-Conversion Mix (Orderflow Setup + Top 3 Radar Table + Catalyst/Battle Card)
-- 100% Visual Coverage + Clean X (Twitter) Payload + 24h Fresh Crypto-Only News Filter
-File Name: binance_square_autobot.py
+- Dual-Brain Structured JSON LLM (Gemini 3.8 Flash / 3.5 Flash Lite / 4 Hydrogen -> Cloudflare Llama-3.3-70B -> Fallback)
+- 5-Pillar High-Conversion Daily Mix:
+    1. FUTURES_ORDERFLOW_SETUP (40%) — 4H/1H Institutional Setup + Chart
+    2. TOP3_MARKET_RADAR (20%)       — Top 3 High-Liquidity Movers Table
+    3. WATCHLIST_TRACKER (15%)       — 30-Day 4H Institutional Watchlist (Day X)
+    4. MEME_POST (15%)               — 4-Style Varied Market-Triggered Meme Cards
+    5. CATALYST_OR_DEBATE (10%)      — 24h Fresh Crypto News / Bull vs Bear Battle Card
+- 4-Format Auto-Rotating Remotion 9:16 Reel Exporter (`--format REEL_PACKAGE`):
+    TOP3_COUNTDOWN | BREAKING_NEWS | PSYCHOLOGY_VS | SNIPER_4H
+  with Native Gemini API TTS (`gemini-3.8-flash-tts`, temp 0.8-1.0)
 """
 
 import argparse
+import base64
 import datetime
 import email.utils
 import hashlib
@@ -25,6 +32,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -66,6 +74,13 @@ PROFILE_FALLBACK_URL = SCHEME + ".".join(["www", "binance", "com"]) + "/en/squar
 GEMINI_MODELS = [
     "gemini-3.8-flash",
     "gemini-3.5-flash-lite",
+    "gemini-4-hydrogen",
+]
+GEMINI_TTS_MODELS = [
+    "gemini-3.8-flash-tts",
+    "gemini-3.8-flash-lite-tts",
+    "gemini-3.1-flash-tts",
+    "gemini-2.5-flash-tts",
 ]
 CF_TEXT_MODELS = [
     os.environ.get("CF_TEXT_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
@@ -79,7 +94,6 @@ CRYPTO_RSS_FEEDS = [
     ("CryptoSlate", "https://cryptoslate.com/feed/"),
 ]
 
-# স্ট্রিক্ট নন-ক্রিপ্টো, স্টেবলকয়েন, স্টক/ইটিএফ এবং জিরো-কমিশন ব্ল্যাকলিস্ট
 BLACKLISTED_BASES = {
     "USDC", "FDUSD", "USDT", "TUSD", "BUSD", "DAI", "USDP", "USDE", "PYUSD",
     "USD1", "XUSD", "EUR", "EURI", "AEUR", "TRY", "BRL", "JPY", "GBP", "AUD",
@@ -143,12 +157,15 @@ NON_CRYPTO_NOISE_BLOCKLIST = (
     "disney", "movies", "sports betting", "giveaway", "ico to buy",
 )
 
-# 55-25-20 হাই-কনভার্শন পিলার ওয়েট
 PILLAR_WEIGHTS = [
-    ("FUTURES_ORDERFLOW_SETUP", 55),
-    ("TOP3_MARKET_RADAR", 25),
-    ("CATALYST_OR_DEBATE", 20),
+    ("FUTURES_ORDERFLOW_SETUP", 40),
+    ("TOP3_MARKET_RADAR", 20),
+    ("WATCHLIST_TRACKER", 15),
+    ("MEME_POST", 15),
+    ("CATALYST_OR_DEBATE", 10),
 ]
+
+REEL_FORMATS = ["TOP3_COUNTDOWN", "BREAKING_NEWS", "PSYCHOLOGY_VS", "SNIPER_4H"]
 
 GLOBAL_SESSIONS = {
     "ASIA_PEAK": {"name": "Asian Session", "utc_hours": (0, 8)},
@@ -159,25 +176,35 @@ GLOBAL_SESSIONS = {
 
 
 # ---------------------------------------------------------------------------
-# MEMORY & PILLAR SELECTION
+# MEMORY & PILLAR / REEL FORMAT ROTATION
 # ---------------------------------------------------------------------------
 
-def load_bot_memory(memory_file: str) -> Dict[str, List[str]]:
+def load_bot_memory(memory_file: str) -> Dict[str, object]:
     path = Path(memory_file)
-    default_mem = {
+    default_mem: Dict[str, object] = {
         "recent_coins": [],
         "recent_pillars": [],
         "recent_news_hashes": [],
         "recent_subtypes": [],
+        "challenge_day": 0,
+        "last_challenge_date": "",
+        "recent_memes": [],
+        "recent_meme_styles": [],
+        "recent_reel_formats": [],
     }
     if path.exists():
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
             return {
-                "recent_coins": list(data.get("recent_coins", []))[-10:],
-                "recent_pillars": list(data.get("recent_pillars", []))[-6:],
+                "recent_coins": list(data.get("recent_coins", []))[-12:],
+                "recent_pillars": list(data.get("recent_pillars", []))[-8:],
                 "recent_news_hashes": list(data.get("recent_news_hashes", []))[-40:],
                 "recent_subtypes": list(data.get("recent_subtypes", []))[-4:],
+                "challenge_day": int(data.get("challenge_day", 0)),
+                "last_challenge_date": str(data.get("last_challenge_date", "")),
+                "recent_memes": list(data.get("recent_memes", []))[-12:],
+                "recent_meme_styles": list(data.get("recent_meme_styles", []))[-4:],
+                "recent_reel_formats": list(data.get("recent_reel_formats", []))[-4:],
             }
         except Exception:
             pass
@@ -186,36 +213,57 @@ def load_bot_memory(memory_file: str) -> Dict[str, List[str]]:
 
 def save_bot_memory(
     memory_file: str,
-    memory: Dict[str, List[str]],
+    memory: Dict[str, object],
     coins: List[str],
     pillar: str,
     news_hash: Optional[str] = None,
     subtype: Optional[str] = None,
+    meme_id: Optional[str] = None,
+    meme_style: Optional[str] = None,
+    reel_format: Optional[str] = None,
 ) -> None:
-    memory["recent_coins"] = (memory.get("recent_coins", []) + coins)[-10:]
-    memory["recent_pillars"] = (memory.get("recent_pillars", []) + [pillar])[-6:]
+    memory["recent_coins"] = (list(memory.get("recent_coins", [])) + coins)[-12:]
+    memory["recent_pillars"] = (list(memory.get("recent_pillars", [])) + [pillar])[-8:]
     if news_hash:
-        memory["recent_news_hashes"] = (memory.get("recent_news_hashes", []) + [news_hash])[-40:]
+        memory["recent_news_hashes"] = (list(memory.get("recent_news_hashes", [])) + [news_hash])[-40:]
     if subtype:
-        memory["recent_subtypes"] = (memory.get("recent_subtypes", []) + [subtype])[-4:]
+        memory["recent_subtypes"] = (list(memory.get("recent_subtypes", [])) + [subtype])[-4:]
+    if meme_id:
+        memory["recent_memes"] = (list(memory.get("recent_memes", [])) + [meme_id])[-12:]
+    if meme_style:
+        memory["recent_meme_styles"] = (list(memory.get("recent_meme_styles", [])) + [meme_style])[-4:]
+    if reel_format:
+        memory["recent_reel_formats"] = (list(memory.get("recent_reel_formats", [])) + [reel_format])[-4:]
     path = Path(memory_file)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(memory, indent=2), encoding="utf-8")
 
 
 def choose_next_pillar(recent_pillars: List[str], force_format: Optional[str] = None) -> str:
-    if force_format and force_format in {p for p, _ in PILLAR_WEIGHTS}:
+    valid_formats = {p for p, _ in PILLAR_WEIGHTS} | {"REEL_PACKAGE"}
+    if force_format and force_format in valid_formats:
         return force_format
     last_two = recent_pillars[-2:]
     if len(last_two) == 2 and last_two[0] == last_two[1]:
         candidates = [(p, w) for p, w in PILLAR_WEIGHTS if p != last_two[-1]]
+    elif recent_pillars and recent_pillars[-1] in ("MEME_POST", "WATCHLIST_TRACKER"):
+        candidates = [(p, w) for p, w in PILLAR_WEIGHTS if p != recent_pillars[-1]]
     else:
         candidates = list(PILLAR_WEIGHTS)
     return random.choices([c[0] for c in candidates], weights=[c[1] for c in candidates], k=1)[0]
 
 
+def choose_next_reel_format(recent_formats: List[str], force_reel: Optional[str] = None) -> str:
+    if force_reel and force_reel in REEL_FORMATS:
+        return force_reel
+    # Strict rotation: avoid repeating the last 2 formats
+    last_two = set(recent_formats[-2:])
+    candidates = [f for f in REEL_FORMATS if f not in last_two] or REEL_FORMATS
+    return candidates[0] if len(recent_formats) == 0 else random.choice(candidates)
+
+
 # ---------------------------------------------------------------------------
-# HTTP & BINANCE HYBRID DATA ENGINE (US GEO-BLOCK PROOF)
+# HTTP & BINANCE HYBRID DATA ENGINE
 # ---------------------------------------------------------------------------
 
 def http_get_raw(url: str, timeout: int = 10) -> Optional[str]:
@@ -277,22 +325,15 @@ def is_valid_crypto_symbol(symbol: str, futures_symbols: Optional[set] = None) -
     for bad_suffix in ("UP", "DOWN", "BULL", "BEAR", "3L", "3S", "5L", "5S"):
         if base.endswith(bad_suffix) and base != "JUP":
             return False
-    # ফিউচার্স লিস্ট অ্যাভেইলেবল থাকলে শুধুমাত্র অ্যাক্টিভ ফিউচার্স পেয়ার অনুমোদন করবে
     if futures_symbols:
         return symbol in futures_symbols
-    # ফিউচার্স জিও-ব্লক হলে সুপরিচিত ক্রিপ্টো বা ভ্যালিড হাই-ভলিউম স্পট পেয়ার (স্টক-সদৃশ শেষ অক্ষর B বাদ)
     if base.endswith("B") and base not in HIGH_LIQUIDITY_CRYPTOS:
         return False
     return True
 
 
 def fetch_futures_derivatives_snapshot(symbol: str) -> Dict[str, Optional[float]]:
-    """বাইনান্স ফিউচার্স থেকে Funding, 4H OI Change এবং Long/Short Ratio আনে (ব্লক হলে নিরাপদে None দেয়)।"""
-    out: Dict[str, Optional[float]] = {
-        "funding_pct": None,
-        "oi_4h_pct": None,
-        "ls_ratio": None,
-    }
+    out: Dict[str, Optional[float]] = {"funding_pct": None, "oi_4h_pct": None, "ls_ratio": None}
     prem = http_get_json(f"{BINANCE_FUTURES_BASE}/fapi/v1/premiumIndex?symbol={symbol}", timeout=6)
     if isinstance(prem, dict) and "lastFundingRate" in prem:
         try:
@@ -300,12 +341,10 @@ def fetch_futures_derivatives_snapshot(symbol: str) -> Dict[str, Optional[float]
         except ValueError:
             pass
     else:
-        # ফিউচার্স API 451 জিও-ব্লক হলে বাকি দুটো কল করে সময় নষ্ট করব না
         return out
 
     oi_hist = http_get_json(
-        f"{BINANCE_FUTURES_BASE}/futures/data/openInterestHist?symbol={symbol}&period=1h&limit=5",
-        timeout=6,
+        f"{BINANCE_FUTURES_BASE}/futures/data/openInterestHist?symbol={symbol}&period=1h&limit=5", timeout=6
     )
     if isinstance(oi_hist, list) and len(oi_hist) >= 2:
         try:
@@ -317,24 +356,20 @@ def fetch_futures_derivatives_snapshot(symbol: str) -> Dict[str, Optional[float]
             pass
 
     ls_data = http_get_json(
-        f"{BINANCE_FUTURES_BASE}/futures/data/globalLongShortAccountRatio?symbol={symbol}&period=1h&limit=2",
-        timeout=6,
+        f"{BINANCE_FUTURES_BASE}/futures/data/globalLongShortAccountRatio?symbol={symbol}&period=1h&limit=2", timeout=6
     )
     if isinstance(ls_data, list) and ls_data:
         try:
             out["ls_ratio"] = float(ls_data[-1]["longShortRatio"])
         except Exception:
             pass
-
     return out
 
 
 def fetch_spot_orderbook_imbalance(symbol: str) -> float:
-    """আনব্লকড Binance Vision API থেকে টপ ২০ বিড/আস্ক অর্ডারবুক বায়ার-প্রেশার (%) হিসাব করে।"""
     depth = fetch_binance_spot_json(f"/api/v3/depth?symbol={symbol}&limit=20", timeout=8)
     if isinstance(depth, dict):
-        bids = depth.get("bids") or []
-        asks = depth.get("asks") or []
+        bids, asks = depth.get("bids") or [], depth.get("asks") or []
         try:
             bid_val = sum(float(p) * float(q) for p, q in bids)
             ask_val = sum(float(p) * float(q) for p, q in asks)
@@ -371,8 +406,7 @@ def compute_rsi(closes: List[float], period: int = 14) -> np.ndarray:
     rsi[period] = 100.0 - 100.0 / (1.0 + rs)
     for i in range(period + 1, len(arr)):
         delta = deltas[i - 1]
-        upval = max(delta, 0.0)
-        downval = -min(delta, 0.0)
+        upval, downval = max(delta, 0.0), -min(delta, 0.0)
         up = (up * (period - 1) + upval) / period
         down = (down * (period - 1) + downval) / period
         rs = up / down if down != 0 else 100.0
@@ -383,21 +417,15 @@ def compute_rsi(closes: List[float], period: int = 14) -> np.ndarray:
 def compute_atr(highs: List[float], lows: List[float], closes: List[float], period: int = 14) -> float:
     if len(closes) < 3:
         return closes[-1] * 0.02
-    trs = []
-    for i in range(1, len(closes)):
-        tr = max(
-            highs[i] - lows[i],
-            abs(highs[i] - closes[i - 1]),
-            abs(lows[i] - closes[i - 1]),
-        )
-        trs.append(tr)
+    trs = [
+        max(highs[i] - lows[i], abs(highs[i] - closes[i - 1]), abs(lows[i] - closes[i - 1]))
+        for i in range(1, len(closes))
+    ]
     recent_trs = trs[-period:] if len(trs) >= period else trs
-    atr = float(np.mean(recent_trs))
-    return max(atr, closes[-1] * 0.012)
+    return max(float(np.mean(recent_trs)), closes[-1] * 0.012)
 
 
 def get_active_market_pool(min_quote_vol: float = 30_000_000.0) -> Tuple[List[dict], set]:
-    """স্পট + ফিউচার্স (যদি আনব্লকড থাকে) মিলিয়ে হাই-ভলিউম ভ্যালিড ক্রিপ্টো পুল তৈরি করে।"""
     spot_tickers = fetch_binance_spot_json("/api/v3/ticker/24hr", timeout=12)
     futures_tickers = http_get_json(f"{BINANCE_FUTURES_BASE}/fapi/v1/ticker/24hr", timeout=6)
 
@@ -412,14 +440,12 @@ def get_active_market_pool(min_quote_vol: float = 30_000_000.0) -> Tuple[List[di
     if isinstance(spot_tickers, list):
         for t in spot_tickers:
             sym = str(t.get("symbol", ""))
-            vol = float(t.get("quoteVolume", 0.0))
-            if vol < min_quote_vol:
+            if float(t.get("quoteVolume", 0.0)) < min_quote_vol:
                 continue
             if not is_valid_crypto_symbol(sym, futures_symbols if futures_symbols else None):
                 continue
             pool.append(t)
 
-    # পুল খুব ছোট হলে ভলিউম থ্রেশহোল্ড একটু শিথিল করা
     if len(pool) < 5 and isinstance(spot_tickers, list):
         for t in spot_tickers:
             sym = str(t.get("symbol", ""))
@@ -429,11 +455,7 @@ def get_active_market_pool(min_quote_vol: float = 30_000_000.0) -> Tuple[List[di
     return pool, futures_symbols
 
 
-def build_locked_coin_analysis(
-    ticker_info: dict,
-    timeframe: str = "4h",
-) -> Dict[str, object]:
-    """ATR-সুরক্ষিত ডিটারমিনিস্টিক ফ্যাক্ট-লকড টেকনিক্যাল + অর্ডারফ্লো বিশ্লেষণ তৈরি করে।"""
+def build_locked_coin_analysis(ticker_info: dict, timeframe: str = "4h") -> Dict[str, object]:
     symbol = str(ticker_info["symbol"])
     base_coin = symbol[:-4]
     raw_klines = fetch_binance_spot_json(f"/api/v3/klines?symbol={symbol}&interval={timeframe}&limit=48", timeout=12)
@@ -460,16 +482,13 @@ def build_locked_coin_analysis(
     ema20 = float(ema20_series[-1])
     rsi14 = float(rsi_series[-1])
 
-    # ক্লোজড ক্যান্ডেল RVOL (বর্তমান অসম্পূর্ণ ক্যান্ডেল বাদ দিয়ে)
     recent_closed_vol = float(np.mean(volumes[-4:-1])) if len(volumes) >= 24 else float(np.mean(volumes[-3:]))
     baseline_vol = float(np.mean(volumes[-24:-4])) if len(volumes) >= 24 else float(np.mean(volumes[:-3]))
     rvol = round(recent_closed_vol / max(baseline_vol, 1e-9), 2)
 
-    # অর্ডারবুক ইমব্যালান্স + ফিউচার্স ডেটা
     bid_pct = fetch_spot_orderbook_imbalance(symbol)
     deriv = fetch_futures_derivatives_snapshot(symbol)
 
-    # ডিটারমিনিস্টিক বায়াস লজিক (চার্টের সাথে ১০০% মিল থাকবে)
     is_bullish = (
         (last_price >= ema20 and change_24h >= -1.0 and rsi14 < 76)
         or (rsi14 <= 32)
@@ -477,10 +496,8 @@ def build_locked_coin_analysis(
     )
     bias = "BULLISH" if is_bullish else "BEARISH"
 
-    swing_low = min(lows[-16:])
-    swing_high = max(highs[-16:])
+    swing_low, swing_high = min(lows[-16:]), max(highs[-16:])
 
-    # ATR-সুরক্ষিত ও মিনিমাম 1.55x R:R লকড লেভেল ক্যালকুলেশন
     if is_bullish:
         raw_support = swing_low if swing_low < last_price * 0.988 else (last_price - 1.1 * atr)
         demand_support = max(raw_support, last_price - 2.0 * atr)
@@ -507,42 +524,18 @@ def build_locked_coin_analysis(
         entry_zone = f"{format_price(last_price)} - {format_price(min(supply_resistance, last_price + 0.45 * atr))}"
         assert tp2 < tp1 < last_price < stop_loss
 
-    reward = abs(tp1 - last_price)
-    rr_ratio = round(reward / risk, 2)
+    rr_ratio = round(abs(tp1 - last_price) / risk, 2)
 
     return {
-        "symbol": symbol,
-        "base_coin": base_coin,
-        "cashtag": f"${base_coin}",
-        "timeframe": timeframe.upper(),
-        "last_price": last_price,
-        "change_24h": change_24h,
-        "high_24h": high_24h,
-        "low_24h": low_24h,
-        "quote_vol_24h": quote_vol_24h,
-        "ema20": ema20,
-        "rsi14": rsi14,
-        "rvol": rvol,
-        "bid_pct": bid_pct,
-        "funding_pct": deriv["funding_pct"],
-        "oi_4h_pct": deriv["oi_4h_pct"],
-        "ls_ratio": deriv["ls_ratio"],
-        "bias": bias,
-        "support": demand_support,
-        "resistance": supply_resistance,
-        "stop_loss": stop_loss,
-        "tp1": tp1,
-        "tp2": tp2,
-        "entry_zone": entry_zone,
-        "rr_ratio": rr_ratio,
-        "opens": opens,
-        "highs": highs,
-        "lows": lows,
-        "closes": closes,
-        "volumes": volumes,
-        "ema20_series": ema20_series.tolist(),
-        "ema50_series": ema50_series.tolist(),
-        "rsi_series": rsi_series.tolist(),
+        "symbol": symbol, "base_coin": base_coin, "cashtag": f"${base_coin}",
+        "timeframe": timeframe.upper(), "last_price": last_price, "change_24h": change_24h,
+        "high_24h": high_24h, "low_24h": low_24h, "quote_vol_24h": quote_vol_24h,
+        "ema20": ema20, "rsi14": rsi14, "rvol": rvol, "bid_pct": bid_pct,
+        "funding_pct": deriv["funding_pct"], "oi_4h_pct": deriv["oi_4h_pct"], "ls_ratio": deriv["ls_ratio"],
+        "bias": bias, "support": demand_support, "resistance": supply_resistance,
+        "stop_loss": stop_loss, "tp1": tp1, "tp2": tp2, "entry_zone": entry_zone, "rr_ratio": rr_ratio,
+        "opens": opens, "highs": highs, "lows": lows, "closes": closes, "volumes": volumes,
+        "ema20_series": ema20_series.tolist(), "ema50_series": ema50_series.tolist(), "rsi_series": rsi_series.tolist(),
     }
 
 
@@ -551,19 +544,24 @@ def pick_top_movers(recent_coins: List[str], count: int = 1, min_abs_change: flo
     fresh = [t for t in pool if t["symbol"][:-4] not in recent_coins]
     if len(fresh) < count:
         fresh = pool
-
-    # হাই-মোমেন্টাম মুভার্স অগ্রাধিকার পাবে
     hot = [t for t in fresh if abs(float(t.get("priceChangePercent", 0.0))) >= min_abs_change]
     candidates = hot if len(hot) >= count else fresh
     candidates.sort(key=lambda x: abs(float(x.get("priceChangePercent", 0.0))), reverse=True)
-
-    # শীর্ষ ৮টির মধ্যে থেকে বাছাই যাতে বারবার একই কয়েন না আসে
     top_slice = candidates[: max(count * 3, 8)]
     if count == 1:
-        # ৬০% সময় শীর্ষ ৩ হাই-ভোলাটিলিটি মুভার, ৪০% সময় শীর্ষ ৮ থেকে র‍্যান্ডম
         pick_from = top_slice[:3] if random.random() < 0.6 else top_slice
         return [random.choice(pick_from)]
     return top_slice[:count]
+
+
+def detect_market_mood() -> Tuple[str, Dict[str, object]]:
+    btc = fetch_single_coin_snapshot("BTC")
+    chg = float(btc.get("change_24h", 0.0))
+    if chg >= 3.0:
+        return "PUMP", btc
+    if chg <= -2.5:
+        return "DUMP", btc
+    return "CHOP", btc
 
 
 # ---------------------------------------------------------------------------
@@ -579,7 +577,6 @@ def detect_coin_from_text(text: str) -> str:
 
 
 def fetch_fresh_crypto_news(recent_hashes: List[str]) -> Optional[Dict[str, str]]:
-    """গত ২৪ ঘণ্টার ভেতর প্রকাশিত শুধুমাত্র যাচাইকৃত ক্রিপ্টো-ক্যাটালিস্ট নিউজ সংগ্রহ করে।"""
     now_utc = datetime.datetime.now(datetime.timezone.utc)
     feeds = list(CRYPTO_RSS_FEEDS)
     random.shuffle(feeds)
@@ -592,13 +589,9 @@ def fetch_fresh_crypto_news(recent_hashes: List[str]) -> Optional[Dict[str, str]
         try:
             root = ET.fromstring(xml_data)
             for item in root.findall(".//item")[:10]:
-                title_el = item.find("title")
-                desc_el = item.find("description")
-                pub_el = item.find("pubDate")
+                title_el, desc_el, pub_el = item.find("title"), item.find("description"), item.find("pubDate")
                 if title_el is None or not title_el.text:
                     continue
-
-                # ২৪ ঘণ্টার ফ্রেশনেস চেক
                 if pub_el is not None and pub_el.text:
                     try:
                         pub_dt = email.utils.parsedate_to_datetime(pub_el.text.strip())
@@ -608,36 +601,26 @@ def fetch_fresh_crypto_news(recent_hashes: List[str]) -> Optional[Dict[str, str]
                             continue
                     except Exception:
                         pass
-
                 title = html.unescape(title_el.text).strip()
                 desc_raw = html.unescape(desc_el.text).strip() if (desc_el is not None and desc_el.text) else ""
-                desc_clean = re.sub(r"<[^>]+>", " ", desc_raw)
-                desc_clean = re.sub(r"\s+", " ", desc_clean).strip()[:320]
+                desc_clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", desc_raw)).strip()[:320]
                 combined_lower = f"{title} {desc_clean}".lower()
 
                 if any(bad in combined_lower for bad in NON_CRYPTO_NOISE_BLOCKLIST):
                     continue
                 if not any(req in combined_lower for req in CRYPTO_CATALYST_REQUIRED_TERMS):
                     continue
-
                 title_hash = hashlib.md5(title.lower().encode("utf-8")).hexdigest()[:12]
                 if title_hash in recent_hashes:
                     continue
-
-                coin = detect_coin_from_text(combined_lower)
                 collected.append({
-                    "source": source_name,
-                    "title": title,
-                    "summary": desc_clean,
-                    "coin": coin,
-                    "hash": title_hash,
+                    "source": source_name, "title": title, "summary": desc_clean,
+                    "coin": detect_coin_from_text(combined_lower), "hash": title_hash,
                 })
         except Exception:
             continue
 
-    if not collected:
-        return None
-    return random.choice(collected[:5])
+    return random.choice(collected[:5]) if collected else None
 
 
 def fetch_single_coin_snapshot(base_coin: str) -> Dict[str, object]:
@@ -645,21 +628,16 @@ def fetch_single_coin_snapshot(base_coin: str) -> Dict[str, object]:
     ticker = fetch_binance_spot_json(f"/api/v3/ticker/24hr?symbol={symbol}", timeout=10)
     if isinstance(ticker, dict) and "lastPrice" in ticker:
         return {
-            "symbol": symbol,
-            "base_coin": base_coin.upper(),
-            "cashtag": f"${base_coin.upper()}",
+            "symbol": symbol, "base_coin": base_coin.upper(), "cashtag": f"${base_coin.upper()}",
             "last_price": float(ticker["lastPrice"]),
             "change_24h": float(ticker.get("priceChangePercent", 0.0)),
             "quote_vol_24h": float(ticker.get("quoteVolume", 0.0)),
         }
-    return {
-        "symbol": "BTCUSDT", "base_coin": "BTC", "cashtag": "$BTC",
-        "last_price": 0.0, "change_24h": 0.0, "quote_vol_24h": 0.0,
-    }
+    return {"symbol": "BTCUSDT", "base_coin": "BTC", "cashtag": "$BTC", "last_price": 0.0, "change_24h": 0.0, "quote_vol_24h": 0.0}
 
 
 # ---------------------------------------------------------------------------
-# VISUAL GENERATORS (100% COVERAGE ACROSS ALL PILLARS)
+# VISUAL GENERATORS (CHARTS + RADAR + TRACKER + 4-STYLE VARIED MEMES)
 # ---------------------------------------------------------------------------
 
 def build_seo_image_filename(base_coin: str, pillar: str, suffix: str = "visual") -> str:
@@ -667,20 +645,14 @@ def build_seo_image_filename(base_coin: str, pillar: str, suffix: str = "visual"
     return f"{base_coin.lower()}-{pillar.lower().replace('_', '-')}-{suffix}-{date_slug}.png"
 
 
-def generate_orderflow_setup_chart(
-    data: Dict[str, object],
-    session_info: Dict[str, object],
-    output_path: str,
-) -> str:
-    """প্রো ট্রেডিং টার্মিনাল স্টাইল চার্ট: ক্যান্ডেল, EMA20, Entry/SL/TP জোন + লাইভ অর্ডারফ্লো ব্যাজ।"""
-    bg_dark = "#0B0E11"
-    panel_bg = "#131722"
-    grid_color = "#1E222D"
-    text_primary = "#EAECEF"
-    text_muted = "#848E9C"
-    bull_green = "#0ECB81"
-    bear_red = "#F6465D"
-    gold = "#F0B90B"
+def last_price_diff(a: float, b: float) -> float:
+    return max(abs(a - b), 1e-12)
+
+
+def generate_orderflow_setup_chart(data: Dict[str, object], session_info: Dict[str, object], output_path: str) -> str:
+    bg_dark, panel_bg, grid_color = "#0B0E11", "#131722", "#1E222D"
+    text_primary, text_muted = "#EAECEF", "#848E9C"
+    bull_green, bear_red, gold = "#0ECB81", "#F6465D", "#F0B90B"
 
     opens, highs, lows, closes = data["opens"], data["highs"], data["lows"], data["closes"]
     ema20, rsi_series = data["ema20_series"], data["rsi_series"]
@@ -692,25 +664,14 @@ def generate_orderflow_setup_chart(
     ax_p = fig.add_subplot(gs[0], facecolor=panel_bg)
     ax_r = fig.add_subplot(gs[1], facecolor=panel_bg, sharex=ax_p)
 
-    chg = float(data["change_24h"])
-    last_p = float(data["last_price"])
+    chg, last_p = float(data["change_24h"]), float(data["last_price"])
     is_bull = data["bias"] == "BULLISH"
     accent = bull_green if is_bull else bear_red
     tf = str(data["timeframe"])
 
-    fig.text(
-        0.05, 0.93,
-        f"{data['base_coin']}USDT  •  {tf} ORDERFLOW SETUP  •  {session_info['name'].upper()}",
-        color=text_primary, fontsize=15, fontweight="bold",
-    )
-    fig.text(
-        0.05, 0.885,
-        f"Price: {format_price(last_p)} ({chg:+.2f}%)   |   24h Vol: ${float(data['quote_vol_24h'])/1e6:,.1f}M   |   "
-        f"R:R {data['rr_ratio']}x   |   Bias: {data['bias']}",
-        color=accent, fontsize=10.5, fontweight="bold",
-    )
+    fig.text(0.05, 0.93, f"{data['base_coin']}USDT  •  {tf} ORDERFLOW SETUP  •  @AlphaPulseDesk", color=text_primary, fontsize=15, fontweight="bold")
+    fig.text(0.05, 0.885, f"Price: {format_price(last_p)} ({chg:+.2f}%)   |   24h Vol: ${float(data['quote_vol_24h'])/1e6:,.1f}M   |   R:R {data['rr_ratio']}x   |   Bias: {data['bias']}", color=accent, fontsize=10.5, fontweight="bold")
 
-    # ডানপাশের লাইভ মেট্রিক ব্যাজ (ফিউচার্স ডেটা পেলে OI/Funding, না পেলে RVOL/Orderbook)
     badges = []
     if data["funding_pct"] is not None:
         badges.append(f"Funding: {float(data['funding_pct']):+.3f}%")
@@ -719,36 +680,22 @@ def generate_orderflow_setup_chart(
     if data["ls_ratio"] is not None:
         badges.append(f"L/S: {float(data['ls_ratio']):.2f}")
     if len(badges) < 2:
-        badges = [
-            f"RVOL: {data['rvol']:.1f}x",
-            f"Bids: {float(data['bid_pct']):.0f}%",
-            f"RSI: {float(data['rsi14']):.1f}",
-        ]
-    badge_str = "   |   ".join(badges)
-    fig.text(
-        0.89, 0.93, badge_str,
-        color=gold, fontsize=10, fontweight="bold", ha="right",
-        bbox=dict(boxstyle="round,pad=0.35", facecolor="#1E2329", edgecolor="#2B3139", linewidth=1.0),
-    )
+        badges = [f"RVOL: {data['rvol']:.1f}x", f"Bids: {float(data['bid_pct']):.0f}%", f"RSI: {float(data['rsi14']):.1f}"]
+    fig.text(0.89, 0.93, "   |   ".join(badges), color=gold, fontsize=10, fontweight="bold", ha="right",
+             bbox=dict(boxstyle="round,pad=0.35", facecolor="#1E2329", edgecolor="#2B3139", linewidth=1.0))
 
     candle_w = 0.64
     for i in range(n):
         o, h, l, c = opens[i], highs[i], lows[i], closes[i]
         col = bull_green if c >= o else bear_red
         ax_p.plot([i, i], [l, h], color=col, linewidth=1.1, zorder=2)
-        rect = mpatches.Rectangle(
-            (i - candle_w / 2.0, min(o, c)), candle_w, max(abs(c - o), (h - l) * 0.035),
-            facecolor=col, edgecolor=col, zorder=3,
-        )
-        ax_p.add_patch(rect)
+        ax_p.add_patch(mpatches.Rectangle((i - candle_w / 2.0, min(o, c)), candle_w, max(abs(c - o), (h - l) * 0.035), facecolor=col, edgecolor=col, zorder=3))
 
     ax_p.plot(x, ema20, color=gold, linewidth=1.6, zorder=4)
-
     tp1, sl = float(data["tp1"]), float(data["stop_loss"])
     ax_p.axhline(tp1, color=bull_green, linestyle="--", linewidth=1.1, alpha=0.8)
     ax_p.axhline(sl, color=bear_red, linestyle="--", linewidth=1.1, alpha=0.8)
 
-    # Risk/Reward বক্স
     box_x, box_w = n - 1.5, 6.2
     if is_bull:
         p_box = mpatches.Rectangle((box_x, last_p), box_w, tp1 - last_p, facecolor=bull_green, edgecolor=bull_green, alpha=0.22, zorder=5)
@@ -760,11 +707,9 @@ def generate_orderflow_setup_chart(
     ax_p.add_patch(s_box)
 
     ax_p.text(box_x + box_w * 0.5, tp1, f"TP1 {format_price(tp1)}", color="#FFFFFF", fontsize=8.5, fontweight="bold",
-              ha="center", va="bottom" if is_bull else "top",
-              bbox=dict(boxstyle="round,pad=0.22", facecolor=bull_green, edgecolor="none", alpha=0.9), zorder=8)
+              ha="center", va="bottom" if is_bull else "top", bbox=dict(boxstyle="round,pad=0.22", facecolor=bull_green, edgecolor="none", alpha=0.9), zorder=8)
     ax_p.text(box_x + box_w * 0.5, sl, f"SL {format_price(sl)}", color="#FFFFFF", fontsize=8.5, fontweight="bold",
-              ha="center", va="top" if is_bull else "bottom",
-              bbox=dict(boxstyle="round,pad=0.22", facecolor=bear_red, edgecolor="none", alpha=0.9), zorder=8)
+              ha="center", va="top" if is_bull else "bottom", bbox=dict(boxstyle="round,pad=0.22", facecolor=bear_red, edgecolor="none", alpha=0.9), zorder=8)
 
     all_y = lows + highs + [tp1, sl]
     y_span = max(max(all_y) - min(all_y), last_p * 0.03)
@@ -792,67 +737,36 @@ def generate_orderflow_setup_chart(
     return str(out.resolve())
 
 
-def last_price_diff(a: float, b: float) -> float:
-    return max(abs(a - b), 1e-12)
-
-
-def generate_top3_radar_card(
-    items: List[Dict[str, object]],
-    session_info: Dict[str, object],
-    output_path: str,
-) -> str:
-    """শীর্ষ ৩টি হাই-মোমেন্টাম কয়েনের ডার্ক-মোড টার্মিনাল টেবিল কার্ড।"""
-    bg_dark = "#0B0E11"
-    card_bg = "#141821"
-    row_bg = "#1A1F2B"
-    gold = "#F0B90B"
-    bull_green = "#0ECB81"
-    bear_red = "#F6465D"
-    text_white = "#F3F4F6"
-    text_muted = "#848E9C"
+def generate_top3_radar_card(items: List[Dict[str, object]], session_info: Dict[str, object], output_path: str) -> str:
+    bg_dark, card_bg, row_bg = "#0B0E11", "#141821", "#1A1F2B"
+    gold, bull_green, bear_red = "#F0B90B", "#0ECB81", "#F6465D"
+    text_white, text_muted = "#F3F4F6", "#848E9C"
 
     fig = plt.figure(figsize=(11, 6.4), dpi=150, facecolor=bg_dark)
     ax = fig.add_axes([0, 0, 1, 1], facecolor=bg_dark)
     ax.axis("off")
 
-    card = mpatches.FancyBboxPatch(
-        (0.03, 0.05), 0.94, 0.90,
-        boxstyle="round,pad=0.015,rounding_size=0.025",
-        facecolor=card_bg, edgecolor="#2B3139", linewidth=1.8,
-    )
-    ax.add_patch(card)
-
-    ax.text(0.06, 0.87, "BINANCE MOMENTUM & ORDERFLOW RADAR", color=gold, fontsize=16, fontweight="bold")
+    ax.add_patch(mpatches.FancyBboxPatch((0.03, 0.05), 0.94, 0.90, boxstyle="round,pad=0.015,rounding_size=0.025", facecolor=card_bg, edgecolor="#2B3139", linewidth=1.8))
+    ax.text(0.06, 0.87, "ALPHAPULSE MOMENTUM & ORDERFLOW RADAR", color=gold, fontsize=15.5, fontweight="bold")
     ax.text(0.94, 0.87, session_info["name"].upper(), color=text_muted, fontsize=11, fontweight="bold", ha="right")
     ax.text(0.06, 0.815, "Top 3 High-Liquidity Movers  •  Live 4H Structure & Volume Velocity", color=text_muted, fontsize=10.5)
 
-    # কলাম হেডার
     has_funding = any(it["funding_pct"] is not None for it in items)
     col_5_title = "FUNDING / OI" if has_funding else "BID BOOK / RSI"
-    headers = [("ASSET", 0.07), ("PRICE", 0.26), ("24H MOVE", 0.44), ("4H RVOL", 0.60), (col_5_title, 0.76)]
-    for title, xpos in headers:
+    for title, xpos in [("ASSET", 0.07), ("PRICE", 0.26), ("24H MOVE", 0.44), ("4H RVOL", 0.60), (col_5_title, 0.76)]:
         ax.text(xpos, 0.73, title, color=text_muted, fontsize=10, fontweight="bold")
 
-    y_positions = [0.54, 0.34, 0.14]
     for idx, it in enumerate(items[:3]):
-        y = y_positions[idx]
+        y = [0.54, 0.34, 0.14][idx]
         chg = float(it["change_24h"])
         chg_col = bull_green if chg >= 0 else bear_red
         bias_col = bull_green if it["bias"] == "BULLISH" else bear_red
 
-        row_box = mpatches.FancyBboxPatch(
-            (0.055, y - 0.03), 0.89, 0.155,
-            boxstyle="round,pad=0.01,rounding_size=0.018",
-            facecolor=row_bg, edgecolor="#2B3139", linewidth=1.0,
-        )
-        ax.add_patch(row_box)
-
+        ax.add_patch(mpatches.FancyBboxPatch((0.055, y - 0.03), 0.89, 0.155, boxstyle="round,pad=0.01,rounding_size=0.018", facecolor=row_bg, edgecolor="#2B3139", linewidth=1.0))
         ax.text(0.07, y + 0.06, f"${it['base_coin']}", color=text_white, fontsize=17, fontweight="bold")
         ax.text(0.07, y + 0.005, f"Vol ${float(it['quote_vol_24h'])/1e6:,.0f}M", color=text_muted, fontsize=9.5)
-
         ax.text(0.26, y + 0.05, format_price(float(it["last_price"])), color=text_white, fontsize=14, fontweight="bold")
         ax.text(0.26, y + 0.005, f"Key: {format_price(float(it['tp1']))}", color=bias_col, fontsize=9.5, fontweight="bold")
-
         ax.text(0.44, y + 0.04, f"{chg:+.2f}%", color=chg_col, fontsize=15, fontweight="bold")
         ax.text(0.60, y + 0.04, f"{float(it['rvol']):.1f}x", color=gold, fontsize=14, fontweight="bold")
 
@@ -870,44 +784,143 @@ def generate_top3_radar_card(
     return str(out.resolve())
 
 
-def generate_news_editorial_card(
-    news_item: Dict[str, str],
-    coin_snap: Dict[str, object],
-    output_path: str,
-) -> str:
+def generate_watchlist_tracker_card(day_num: int, items: List[Dict[str, object]], output_path: str) -> str:
+    bg_dark, card_bg, row_bg = "#05080F", "#0F1522", "#161E2E"
+    emerald, crimson, amber = "#10B981", "#F43F5E", "#F59E0B"
+    text_white, text_muted = "#F8FAFC", "#94A3B8"
+
+    fig = plt.figure(figsize=(11, 6.4), dpi=150, facecolor=bg_dark)
+    ax = fig.add_axes([0, 0, 1, 1], facecolor=bg_dark)
+    ax.axis("off")
+
+    ax.add_patch(mpatches.FancyBboxPatch((0.03, 0.05), 0.94, 0.90, boxstyle="round,pad=0.015,rounding_size=0.025", facecolor=card_bg, edgecolor="#1E293B", linewidth=1.8))
+    ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.83), 0.28, 0.07, boxstyle="round,pad=0.008,rounding_size=0.015", facecolor=emerald, edgecolor="none"))
+    ax.text(0.20, 0.865, f"30-DAY TRACKER  •  DAY {day_num}/30", color="#05080F", fontsize=11, fontweight="bold", ha="center", va="center")
+    ax.text(0.94, 0.865, "@AlphaPulseDesk", color=amber, fontsize=11.5, fontweight="bold", ha="right", va="center")
+
+    ax.text(0.06, 0.75, "4H Institutional Watchlist & Liquidity Map", color=text_white, fontsize=18, fontweight="bold")
+    ax.text(0.06, 0.695, "Rules: 01 Clean Sweep  →  02 4H Candle Close  →  03 Expanding RVOL", color=text_muted, fontsize=10.5)
+
+    bar_w = 0.88
+    fill_w = max(0.03, bar_w * min(day_num, 30) / 30.0)
+    ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.635), bar_w, 0.022, boxstyle="round,pad=0.002,rounding_size=0.01", facecolor="#1E293B", edgecolor="none"))
+    ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.635), fill_w, 0.022, boxstyle="round,pad=0.002,rounding_size=0.01", facecolor=emerald, edgecolor="none"))
+
+    for idx, it in enumerate(items[:2]):
+        y = [0.38, 0.14][idx]
+        col = emerald if it["bias"] == "BULLISH" else crimson
+        ax.add_patch(mpatches.FancyBboxPatch((0.06, y), 0.88, 0.20, boxstyle="round,pad=0.01,rounding_size=0.018", facecolor=row_bg, edgecolor=col, linewidth=1.3))
+        ax.text(0.085, y + 0.13, f"${it['base_coin']}  ({float(it['change_24h']):+.2f}%)", color=text_white, fontsize=16, fontweight="bold")
+        ax.text(0.085, y + 0.045, f"Bias: {it['bias']}  |  RVOL: {float(it['rvol']):.1f}x  |  R:R {it['rr_ratio']}x", color=col, fontsize=11, fontweight="bold")
+        ax.text(0.54, y + 0.135, f"Entry: {it['entry_zone']}", color=text_white, fontsize=11.5, fontweight="bold")
+        ax.text(0.54, y + 0.075, f"TP1: {format_price(float(it['tp1']))}   |   TP2: {format_price(float(it['tp2']))}", color=emerald, fontsize=11, fontweight="bold")
+        ax.text(0.54, y + 0.02, f"Invalidation (SL): {format_price(float(it['stop_loss']))}", color=crimson, fontsize=10.5, fontweight="bold")
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(out, facecolor=bg_dark, metadata={"Software": ""})
+    plt.close(fig)
+    return str(out.resolve())
+
+
+def generate_varied_meme_card(meme: Dict[str, object], mood: str, coin_tag: str, output_path: str) -> str:
+    """
+    4-Style Varied Crypto Meme Generator so meme posts never look repetitive:
+      1. SPLIT_VS            — Side-by-side Retail Trap vs Institutional Desk
+      2. EXPECTATION_REALITY — Stacked Top vs Bottom Expectation/Reality meme
+      3. EMOTION_BARS        — Funny Trader Pain / Leverage Reality horizontal bar chart
+      4. TERMINAL_QUOTE      — Bold high-contrast 1-liner viral trader truth card
+    """
+    style = str(meme.get("style", "SPLIT_VS"))
+    bg_dark, card_bg = "#05080F", "#0F1522"
+    crimson, emerald, amber, violet, cyan = "#F43F5E", "#10B981", "#F59E0B", "#8B5CF6", "#06B6D4"
+    text_white, text_muted = "#F8FAFC", "#94A3B8"
+
+    fig = plt.figure(figsize=(10.5, 6.8), dpi=150, facecolor=bg_dark)
+    ax = fig.add_axes([0, 0, 1, 1], facecolor=bg_dark)
+    ax.axis("off")
+
+    border_col = {"SPLIT_VS": amber, "EXPECTATION_REALITY": violet, "EMOTION_BARS": cyan, "TERMINAL_QUOTE": crimson}.get(style, amber)
+    ax.add_patch(mpatches.FancyBboxPatch((0.03, 0.04), 0.94, 0.92, boxstyle="round,pad=0.015,rounding_size=0.028", facecolor=card_bg, edgecolor=border_col, linewidth=2.0))
+
+    # Top Header
+    ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.84), 0.34, 0.068, boxstyle="round,pad=0.008,rounding_size=0.015", facecolor=border_col, edgecolor="none"))
+    ax.text(0.23, 0.874, f"{meme.get('badge', 'TRADER REALITY')}  •  {mood}", color="#05080F", fontsize=10.5, fontweight="bold", ha="center", va="center")
+    ax.text(0.94, 0.874, f"@AlphaPulseDesk  |  {coin_tag}", color=text_muted, fontsize=11, fontweight="bold", ha="right", va="center")
+
+    if style == "SPLIT_VS":
+        ax.text(0.50, 0.76, textwrap.fill(str(meme["top"]), width=48), color=text_white, fontsize=17, fontweight="bold", ha="center", va="center")
+        ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.24), 0.41, 0.42, boxstyle="round,pad=0.015,rounding_size=0.022", facecolor="#231017", edgecolor=crimson, linewidth=1.8))
+        ax.text(0.265, 0.59, str(meme["left_t"]).upper(), color=crimson, fontsize=12.5, fontweight="bold", ha="center")
+        ax.text(0.265, 0.42, textwrap.fill(str(meme["left_b"]), width=26), color=text_white, fontsize=13.5, fontweight="bold", ha="center", va="center", linespacing=1.45)
+
+        ax.add_patch(mpatches.Circle((0.50, 0.45), 0.038, facecolor=amber, edgecolor=bg_dark, linewidth=2.0, zorder=5))
+        ax.text(0.50, 0.45, "VS", color="#05080F", fontsize=11.5, fontweight="bold", ha="center", va="center", zorder=6)
+
+        ax.add_patch(mpatches.FancyBboxPatch((0.53, 0.24), 0.41, 0.42, boxstyle="round,pad=0.015,rounding_size=0.022", facecolor="#0B221B", edgecolor=emerald, linewidth=1.8))
+        ax.text(0.735, 0.59, str(meme["right_t"]).upper(), color=emerald, fontsize=12.5, fontweight="bold", ha="center")
+        ax.text(0.735, 0.42, textwrap.fill(str(meme["right_b"]), width=26), color=text_white, fontsize=13.5, fontweight="bold", ha="center", va="center", linespacing=1.45)
+
+    elif style == "EXPECTATION_REALITY":
+        ax.text(0.50, 0.76, textwrap.fill(str(meme["top"]), width=50), color=text_white, fontsize=17, fontweight="bold", ha="center", va="center")
+        # Top Box: Expectation
+        ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.48), 0.88, 0.20, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#151D33", edgecolor=cyan, linewidth=1.6))
+        ax.text(0.09, 0.62, "EXPECTATION:", color=cyan, fontsize=12, fontweight="bold")
+        ax.text(0.09, 0.53, textwrap.fill(str(meme["left_b"]), width=58), color=text_white, fontsize=13.5, fontweight="bold")
+        # Bottom Box: Reality
+        ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.23), 0.88, 0.20, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#261119", edgecolor=crimson, linewidth=1.6))
+        ax.text(0.09, 0.37, "ACTUAL MARKET REALITY:", color=crimson, fontsize=12, fontweight="bold")
+        ax.text(0.09, 0.28, textwrap.fill(str(meme["right_b"]), width=58), color=text_white, fontsize=13.5, fontweight="bold")
+
+    elif style == "EMOTION_BARS":
+        ax.text(0.06, 0.75, str(meme["top"]), color=text_white, fontsize=17.5, fontweight="bold")
+        bars = meme.get("bars", [
+            ("Watching 1m charts all night", 95, crimson),
+            ("Moving SL 'just a little lower'", 84, amber),
+            ("Actually waiting for 4H close", 12, emerald),
+        ])
+        for idx, (lbl, pct, col) in enumerate(bars[:3]):
+            by = 0.57 - idx * 0.145
+            ax.text(0.06, by + 0.055, f"{lbl}  ({pct}%)", color=text_white, fontsize=12.5, fontweight="bold")
+            ax.add_patch(mpatches.FancyBboxPatch((0.06, by), 0.88, 0.036, boxstyle="round,pad=0.003,rounding_size=0.012", facecolor="#1E293B", edgecolor="none"))
+            ax.add_patch(mpatches.FancyBboxPatch((0.06, by), 0.88 * (pct / 100.0), 0.036, boxstyle="round,pad=0.003,rounding_size=0.012", facecolor=col, edgecolor="none"))
+
+    else:  # TERMINAL_QUOTE
+        ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.24), 0.88, 0.52, boxstyle="round,pad=0.015,rounding_size=0.024", facecolor="#131926", edgecolor="#2B364A", linewidth=1.5))
+        ax.text(0.50, 0.65, "“", color=crimson, fontsize=48, fontweight="bold", ha="center", va="center")
+        ax.text(0.50, 0.47, textwrap.fill(str(meme["top"]), width=34), color=text_white, fontsize=22, fontweight="bold", ha="center", va="center", linespacing=1.4)
+
+    # Punchline Footer
+    ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.085), 0.88, 0.10, boxstyle="round,pad=0.01,rounding_size=0.018", facecolor="#161E2E", edgecolor="#2B364A", linewidth=1.2))
+    ax.text(0.50, 0.135, textwrap.fill(str(meme["punch"]), width=64), color=amber, fontsize=12, fontweight="bold", ha="center", va="center")
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(out, facecolor=bg_dark, metadata={"Software": ""})
+    plt.close(fig)
+    return str(out.resolve())
+
+
+def generate_news_editorial_card(news_item: Dict[str, str], coin_snap: Dict[str, object], output_path: str) -> str:
     bg_dark, card_bg = "#0B0E11", "#141821"
     gold, bull_green, bear_red = "#F0B90B", "#0ECB81", "#F6465D"
     text_white, text_muted = "#F3F4F6", "#848E9C"
 
-    chg = float(coin_snap.get("change_24h", 0.0))
-    last_p = float(coin_snap.get("last_price", 0.0))
+    chg, last_p = float(coin_snap.get("change_24h", 0.0)), float(coin_snap.get("last_price", 0.0))
     accent = bull_green if chg >= 0 else bear_red
 
     fig = plt.figure(figsize=(10, 6.2), dpi=150, facecolor=bg_dark)
     ax = fig.add_axes([0, 0, 1, 1], facecolor=bg_dark)
     ax.axis("off")
 
-    ax.add_patch(mpatches.FancyBboxPatch(
-        (0.04, 0.06), 0.92, 0.88,
-        boxstyle="round,pad=0.02,rounding_size=0.03",
-        facecolor=card_bg, edgecolor="#2B3139", linewidth=1.8,
-    ))
-    ax.add_patch(mpatches.FancyBboxPatch(
-        (0.07, 0.82), 0.27, 0.065,
-        boxstyle="round,pad=0.008,rounding_size=0.015",
-        facecolor=gold, edgecolor="none",
-    ))
+    ax.add_patch(mpatches.FancyBboxPatch((0.04, 0.06), 0.92, 0.88, boxstyle="round,pad=0.02,rounding_size=0.03", facecolor=card_bg, edgecolor="#2B3139", linewidth=1.8))
+    ax.add_patch(mpatches.FancyBboxPatch((0.07, 0.82), 0.27, 0.065, boxstyle="round,pad=0.008,rounding_size=0.015", facecolor=gold, edgecolor="none"))
     ax.text(0.205, 0.852, "CRYPTO CATALYST", color="#0B0E11", fontsize=11, fontweight="bold", ha="center", va="center")
     ax.text(0.93, 0.852, f"SOURCE: {news_item['source'].upper()}", color=text_muted, fontsize=10, fontweight="bold", ha="right", va="center")
-
     ax.text(0.07, 0.72, textwrap.fill(news_item["title"], width=36), color=text_white, fontsize=22, fontweight="bold", va="top", linespacing=1.35)
 
     if last_p > 0:
-        ax.add_patch(mpatches.FancyBboxPatch(
-            (0.07, 0.13), 0.86, 0.16,
-            boxstyle="round,pad=0.012,rounding_size=0.02",
-            facecolor="#0B0E11", edgecolor=accent, linewidth=1.4,
-        ))
+        ax.add_patch(mpatches.FancyBboxPatch((0.07, 0.13), 0.86, 0.16, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#0B0E11", edgecolor=accent, linewidth=1.4))
         ax.text(0.10, 0.21, f"LIVE TAPE:  {coin_snap['cashtag']} / USDT", color=text_muted, fontsize=11, fontweight="bold", va="center")
         ax.text(0.90, 0.21, f"{format_price(last_p)}   ({chg:+.2f}% 24h)", color=accent, fontsize=16, fontweight="bold", ha="right", va="center")
 
@@ -918,11 +931,7 @@ def generate_news_editorial_card(
     return str(out.resolve())
 
 
-def generate_debate_battle_card(
-    data: Dict[str, object],
-    output_path: str,
-) -> str:
-    """হাই-ভোলাটিলিটি ডেবেট পোস্টের জন্য ক্লিন Bull vs Bear Battle Card।"""
+def generate_debate_battle_card(data: Dict[str, object], output_path: str) -> str:
     bg_dark, card_bg = "#0B0E11", "#141821"
     gold, bull_green, bear_red = "#F0B90B", "#0ECB81", "#F6465D"
     text_white, text_muted = "#FFFFFF", "#848E9C"
@@ -934,37 +943,22 @@ def generate_debate_battle_card(
     ax = fig.add_axes([0, 0, 1, 1], facecolor=bg_dark)
     ax.axis("off")
 
-    ax.add_patch(mpatches.FancyBboxPatch(
-        (0.04, 0.06), 0.92, 0.88,
-        boxstyle="round,pad=0.02,rounding_size=0.03",
-        facecolor=card_bg, edgecolor=accent, linewidth=2.0,
-    ))
+    ax.add_patch(mpatches.FancyBboxPatch((0.04, 0.06), 0.92, 0.88, boxstyle="round,pad=0.02,rounding_size=0.03", facecolor=card_bg, edgecolor=accent, linewidth=2.0))
     ax.text(0.08, 0.84, "BULLS vs BEARS  •  LIVE BATTLEGROUND", color=gold, fontsize=12, fontweight="bold")
     ax.text(0.08, 0.71, f"{data['cashtag']}  {format_price(float(data['last_price']))}", color=text_white, fontsize=28, fontweight="bold")
     ax.text(0.92, 0.72, f"{chg:+.2f}%", color=accent, fontsize=24, fontweight="bold", ha="right")
 
-    # Bull Box
-    ax.add_patch(mpatches.FancyBboxPatch(
-        (0.08, 0.18), 0.39, 0.38,
-        boxstyle="round,pad=0.015,rounding_size=0.02",
-        facecolor="#0E221B", edgecolor=bull_green, linewidth=1.5,
-    ))
+    ax.add_patch(mpatches.FancyBboxPatch((0.08, 0.18), 0.39, 0.38, boxstyle="round,pad=0.015,rounding_size=0.02", facecolor="#0E221B", edgecolor=bull_green, linewidth=1.5))
     ax.text(0.11, 0.47, "[A] BULL BREAKOUT", color=bull_green, fontsize=12, fontweight="bold")
     ax.text(0.11, 0.35, format_price(float(data["resistance"])), color=text_white, fontsize=21, fontweight="bold")
     ax.text(0.11, 0.24, "Reclaim & Hold Supply", color=text_muted, fontsize=10.5)
 
-    # Bear Box
-    ax.add_patch(mpatches.FancyBboxPatch(
-        (0.53, 0.18), 0.39, 0.38,
-        boxstyle="round,pad=0.015,rounding_size=0.02",
-        facecolor="#261218", edgecolor=bear_red, linewidth=1.5,
-    ))
+    ax.add_patch(mpatches.FancyBboxPatch((0.53, 0.18), 0.39, 0.38, boxstyle="round,pad=0.015,rounding_size=0.02", facecolor="#261218", edgecolor=bear_red, linewidth=1.5))
     ax.text(0.56, 0.47, "[B] BEAR FLUSH", color=bear_red, fontsize=12, fontweight="bold")
     ax.text(0.56, 0.35, format_price(float(data["support"])), color=text_white, fontsize=21, fontweight="bold")
     ax.text(0.56, 0.24, "Sweep Demand Liquidity", color=text_muted, fontsize=10.5)
 
-    ax.text(0.50, 0.105, f"24H VOL: ${float(data['quote_vol_24h'])/1e6:,.1f}M   •   4H RVOL: {data['rvol']:.1f}x   •   DROP A, B OR C",
-            color=text_muted, fontsize=10, fontweight="bold", ha="center")
+    ax.text(0.50, 0.105, f"24H VOL: ${float(data['quote_vol_24h'])/1e6:,.1f}M   •   4H RVOL: {data['rvol']:.1f}x   •   DROP A, B OR C", color=text_muted, fontsize=10, fontweight="bold", ha="center")
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -974,15 +968,13 @@ def generate_debate_battle_card(
 
 
 # ---------------------------------------------------------------------------
-# DUAL-BRAIN STRUCTURED JSON LLM ENGINE + ZERO-LEAK SANITIZER
+# DUAL-BRAIN LLM + NATIVE GEMINI TTS ENGINE
 # ---------------------------------------------------------------------------
 
 def sanitize_human_post_text(raw_text: str) -> str:
     text = str(raw_text).strip()
     text = re.sub(r"(?m)^\s*[\*\-]\s+", "▸ ", text)
     text = re.sub(r"(?m)^#{1,4}\s+", "", text)
-
-    # সব লিকড এআই লেবেল মুছে ফেলা
     label_pattern = (
         r"(?mi)^\s*(?:\*{0,2})?(?:"
         r"blunt\s+hook|bold\s+hook|opening\s+hook|hook|observation|psychological\s+trap|"
@@ -992,16 +984,8 @@ def sanitize_human_post_text(raw_text: str) -> str:
     )
     for _ in range(3):
         text = re.sub(label_pattern, "", text)
-
-    text = re.sub(
-        r"^(?:Hey|Hi|Hello|Yo|What's up|Greetings)\s+"
-        r"(?:guys|friends|traders|everyone|squad|fam|team|folks|crypto fam)[\s,!.\-—👋👀🔥]*",
-        "", text, flags=re.IGNORECASE,
-    )
-    text = re.sub(
-        r"\b(?:Furthermore|Moreover|In conclusion|To summarize|As we can see|It is worth noting|In summary|Delving into),?\s*",
-        "", text, flags=re.IGNORECASE,
-    )
+    text = re.sub(r"^(?:Hey|Hi|Hello|Yo|What's up|Greetings)\s+(?:guys|friends|traders|everyone|squad|fam|team|folks|crypto fam)[\s,!.\-—👋👀🔥]*", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\b(?:Furthermore|Moreover|In conclusion|To summarize|As we can see|It is worth noting|In summary|Delving into),?\s*", "", text, flags=re.IGNORECASE)
     text = text.replace("**", "").replace("__", "").replace("```", "").replace("`", "").replace("*", "").replace('"', "")
     text = re.sub(r"(\$[A-Z0-9]{2,10})\s+([,.:;!?])", r"\1\2", text)
     text = re.sub(r"(\$[A-Z0-9]{2,10})\s*/\s*USDT", r"\1", text)
@@ -1010,16 +994,12 @@ def sanitize_human_post_text(raw_text: str) -> str:
 
 
 def make_clean_x_text(candidate: str, fallback_post: str, max_len: int = 210) -> str:
-    """টুইটারের জন্য ২২০ ক্যারেক্টারের নিচে পূর্ণ বাক্য তৈরি করে (কোনো ব্রোকেন লিংক বা কাটা শব্দ ছাড়া)।"""
     txt = sanitize_human_post_text(candidate or fallback_post)
     txt = re.sub(r"https?://\S+", "", txt)
     txt = re.sub(r"\[[^\]]+\]\([^\)]+\)", "", txt)
     txt = re.sub(r"\s+", " ", txt).strip()
-
     if len(txt) <= max_len:
         return txt
-
-    # পূর্ণ বাক্যের শেষ খুঁজবে
     clipped = txt[:max_len]
     for sep in (". ", "? ", "! "):
         pos = clipped.rfind(sep)
@@ -1030,14 +1010,12 @@ def make_clean_x_text(candidate: str, fallback_post: str, max_len: int = 210) ->
 
 
 def parse_llm_json_response(raw_text: str) -> Optional[Tuple[str, str]]:
-    cleaned = raw_text.strip()
-    m = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+    m = re.search(r"\{.*\}", raw_text.strip(), flags=re.DOTALL)
     if m:
         try:
             obj = json.loads(m.group(0))
-            sq = str(obj.get("square_post", "")).strip()
-            xt = str(obj.get("x_text", "")).strip()
-            if len(sq) >= 50:
+            sq, xt = str(obj.get("square_post", "")).strip(), str(obj.get("x_text", "")).strip()
+            if len(sq) >= 40:
                 return sanitize_human_post_text(sq), make_clean_x_text(xt, sq)
         except Exception:
             pass
@@ -1045,16 +1023,15 @@ def parse_llm_json_response(raw_text: str) -> Optional[Tuple[str, str]]:
 
 
 def generate_structured_copy_llm(system_prompt: str, user_prompt: str) -> Optional[Tuple[str, str]]:
-    """প্রাইমারি: Gemini 2.5/2.0 Flash (JSON Mode) -> ব্যাকআপ: Cloudflare Llama-3.3-70B।"""
     today_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%B %d, %Y")
     full_system = (
         f"Today's date is {today_utc}. NEVER invent old years or unverified facts.\n"
         f"{system_prompt}\n"
         'Return ONLY valid JSON with exactly two string keys: {"square_post": "...", "x_text": "..."}. '
+        '"square_post" must stay under 540 characters. '
         '"x_text" must be a punchy, complete-sentence tweet under 195 characters (no URLs, no hashtags).'
     )
 
-    # ১. Google Gemini API (Primary - x-goog-api-key header for AQ. keys)
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if gemini_key:
         for model in GEMINI_MODELS:
@@ -1063,66 +1040,94 @@ def generate_structured_copy_llm(system_prompt: str, user_prompt: str) -> Option
                 payload = json.dumps({
                     "systemInstruction": {"parts": [{"text": full_system}]},
                     "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-                    "generationConfig": {
-                        "temperature": 0.72,
-                        "maxOutputTokens": 650,
-                        "responseMimeType": "application/json",
-                    },
+                    "generationConfig": {"temperature": 0.72, "maxOutputTokens": 650, "responseMimeType": "application/json"},
                 }).encode("utf-8")
-                req = urllib.request.Request(
-                    url,
-                    data=payload,
-                    headers={
-                        "Content-Type": "application/json",
-                        "x-goog-api-key": gemini_key,
-                    },
-                    method="POST",
-                )
+                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key}, method="POST")
                 with urllib.request.urlopen(req, timeout=22) as resp:
                     res = json.loads(resp.read().decode("utf-8"))
-                    txt = res["candidates"][0]["content"]["parts"][0]["text"]
-                    parsed = parse_llm_json_response(txt)
+                    parsed = parse_llm_json_response(res["candidates"][0]["content"]["parts"][0]["text"])
                     if parsed:
                         print(f"[LLM] Success via Gemini ({model})")
                         return parsed
-            except urllib.error.HTTPError as exc:
-                err_body = exc.read().decode("utf-8", errors="ignore")[:250]
-                print(f"[WARN] Gemini ({model}) HTTP {exc.code}: {err_body}")
-                continue
             except Exception as exc:
                 print(f"[WARN] Gemini ({model}) skipped: {exc}")
                 continue
 
-    # ২. Cloudflare Workers AI (70B Secondary)
-    acc_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
+    acc_id, token = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip(), os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     if acc_id and token:
         for model in CF_TEXT_MODELS:
             try:
                 url = clean_url(f"{CF_API_HOST}/client/v4/accounts/{acc_id}/ai/run/{model}")
                 payload = json.dumps({
-                    "messages": [
-                        {"role": "system", "content": full_system},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "max_tokens": 600,
-                    "temperature": 0.72,
+                    "messages": [{"role": "system", "content": full_system}, {"role": "user", "content": user_prompt}],
+                    "max_tokens": 600, "temperature": 0.72,
                 }).encode("utf-8")
-                req = urllib.request.Request(
-                    url, data=payload,
-                    headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-                    method="POST",
-                )
+                req = urllib.request.Request(url, data=payload, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, method="POST")
                 with urllib.request.urlopen(req, timeout=25) as resp:
                     res = json.loads(resp.read().decode("utf-8"))
-                    raw = ((res.get("result") or {}).get("response") or "").strip()
-                    parsed = parse_llm_json_response(raw)
+                    parsed = parse_llm_json_response(((res.get("result") or {}).get("response") or "").strip())
                     if parsed:
                         return parsed
             except Exception as exc:
                 print(f"[WARN] Cloudflare ({model}) skipped: {exc}")
                 continue
+    return None
 
+
+def generate_gemini_tts_wav(
+    script_text: str,
+    output_wav_path: str,
+    voice_name: Optional[str] = None,
+    temperature: Optional[float] = None,
+) -> Optional[str]:
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not gemini_key:
+        print("[WARN] Missing GEMINI_API_KEY for TTS generation.")
+        return None
+
+    chosen_voice = voice_name or os.environ.get("GEMINI_TTS_VOICE", "Charon")
+    chosen_temp = max(0.8, min(1.0, float(temperature if temperature is not None else os.environ.get("GEMINI_TTS_TEMP", "0.85"))))
+
+    styled_prompt = (
+        "Speak as a seasoned, calm, institutional crypto futures desk analyst. "
+        "Use a warm, deep, natural human cadence at 1.0x conversational speed—never robotic, never rushed. "
+        "Add subtle micro-pauses before key price levels and ticker names, with grounded confidence:\n\n"
+        f"{script_text}"
+    )
+
+    for model in GEMINI_TTS_MODELS:
+        try:
+            url = f"{GEMINI_API_BASE}/{model}:generateContent"
+            payload = json.dumps({
+                "contents": [{"role": "user", "parts": [{"text": styled_prompt}]}],
+                "generationConfig": {
+                    "temperature": chosen_temp,
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": chosen_voice}}},
+                },
+            }).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json", "x-goog-api-key": gemini_key}, method="POST")
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                res = json.loads(resp.read().decode("utf-8"))
+                for p in res["candidates"][0]["content"]["parts"]:
+                    b64_audio = (p.get("inlineData") or {}).get("data")
+                    if b64_audio:
+                        raw_bytes = base64.b64decode(b64_audio)
+                        out = Path(output_wav_path)
+                        out.parent.mkdir(parents=True, exist_ok=True)
+                        if raw_bytes[:4] == b"RIFF":
+                            out.write_bytes(raw_bytes)
+                        else:
+                            with wave.open(str(out), "wb") as wf:
+                                wf.setnchannels(1)
+                                wf.setsampwidth(2)
+                                wf.setframerate(24000)
+                                wf.writeframes(raw_bytes)
+                        print(f"[TTS] Success via {model} (voice={chosen_voice}, temp={chosen_temp}) -> {out}")
+                        return str(out.resolve())
+        except Exception as exc:
+            print(f"[WARN] Gemini TTS ({model}) skipped: {exc}")
+            continue
     return None
 
 
@@ -1137,164 +1142,168 @@ def inject_cashtag_naturally(text: str, base_coin: str) -> str:
 
 
 # ---------------------------------------------------------------------------
-# PILLAR COPYWRITERS (FACT-LOCKED)
+# PILLAR COPYWRITERS & 4-STYLE VARIED MEME BANK
 # ---------------------------------------------------------------------------
 
 def build_orderflow_setup_copy(data: Dict[str, object], session_info: Dict[str, object]) -> Tuple[str, str]:
-    tag = str(data["cashtag"])
-    base = str(data["base_coin"])
-    tf = str(data["timeframe"])
-    p_str = format_price(float(data["last_price"]))
-    sup = format_price(float(data["support"]))
-    res = format_price(float(data["resistance"]))
-    sl = format_price(float(data["stop_loss"]))
-    tp1 = format_price(float(data["tp1"]))
-    tp2 = format_price(float(data["tp2"]))
-    chg = float(data["change_24h"])
-    vol_m = float(data["quote_vol_24h"]) / 1e6
-
-    extra_metrics = []
-    if data["funding_pct"] is not None:
-        extra_metrics.append(f"Funding Rate: {float(data['funding_pct']):+.4f}%")
-    if data["oi_4h_pct"] is not None:
-        extra_metrics.append(f"4H Open Interest Change: {float(data['oi_4h_pct']):+.2f}%")
-    if data["ls_ratio"] is not None:
-        extra_metrics.append(f"Long/Short Ratio: {float(data['ls_ratio']):.2f}")
-    extra_metrics.append(f"4H Closed-Candle RVOL: {data['rvol']:.2f}x")
-    extra_metrics.append(f"Orderbook Bid Pressure: {float(data['bid_pct']):.1f}%")
+    tag, base, tf = str(data["cashtag"]), str(data["base_coin"]), str(data["timeframe"])
+    p_str, sl, tp1, tp2 = format_price(float(data["last_price"])), format_price(float(data["stop_loss"])), format_price(float(data["tp1"])), format_price(float(data["tp2"]))
+    chg, vol_m = float(data["change_24h"]), float(data["quote_vol_24h"]) / 1e6
 
     fact_sheet = json.dumps({
-        "asset": tag,
-        "timeframe": tf,
-        "direction_bias_LOCKED": data["bias"],
-        "current_price": p_str,
-        "24h_change": f"{chg:+.2f}%",
-        "24h_volume_usd": f"${vol_m:,.1f}M",
-        "entry_zone": data["entry_zone"],
-        "lower_support_demand": sup,
-        "higher_resistance_supply": res,
-        "invalidation_stop_loss": sl,
-        "target_1": tp1,
-        "target_2": tp2,
-        "risk_reward": f"{data['rr_ratio']}x",
-        "orderflow_metrics": extra_metrics,
-        "session": session_info["name"],
+        "asset": tag, "timeframe": tf, "direction_bias_LOCKED": data["bias"],
+        "current_price": p_str, "24h_change": f"{chg:+.2f}%", "24h_volume_usd": f"${vol_m:,.1f}M",
+        "entry_zone": data["entry_zone"], "invalidation_stop_loss": sl, "target_1": tp1, "target_2": tp2,
+        "risk_reward": f"{data['rr_ratio']}x", "rvol": f"{data['rvol']:.2f}x", "session": session_info["name"],
     }, indent=2)
 
     system_prompt = (
-        "You are a sharp, institutional crypto futures orderflow trader writing directly on Binance Square. "
-        "Write a crisp 90-125 word post based STRICTLY on the provided JSON fact sheet. "
-        "CRITICAL RULES:\n"
-        "1. First 2 lines (<155 chars) MUST hook traders with the cashtag, exact % move or RVOL/OI metric, and immediate tension so they click View More.\n"
-        "2. NEVER contradict direction_bias_LOCKED. Demand/Support is ALWAYS the lower price; Supply/Resistance is ALWAYS the higher price.\n"
-        "3. Include clean ▸ bullet points for Entry Zone, Invalidation (SL), and TP1/TP2.\n"
-        "4. Mention ONLY the single given cashtag. End with one sharp trading question. ZERO labels like 'Hook:', ZERO asterisks, ZERO hashtags."
+        "You are a sharp institutional crypto futures orderflow trader writing on Binance Square. "
+        "Write an ultra-scannable 75-105 word post strictly under 520 characters based ONLY on the JSON fact sheet. "
+        "Include clean ▸ bullets for Entry Zone, SL, and TP1/TP2. Mention ONLY the given cashtag. "
+        "End with a short CTA pointing to the live chart below. ZERO labels, ZERO asterisks, ZERO hashtags."
     )
-    user_prompt = f"LOCKED FACT SHEET:\n{fact_sheet}\n\nGenerate JSON with square_post and x_text:"
-
-    llm_out = generate_structured_copy_llm(system_prompt, user_prompt)
+    llm_out = generate_structured_copy_llm(system_prompt, f"LOCKED FACT SHEET:\n{fact_sheet}\n\nGenerate JSON:")
     if llm_out:
         sq, xt = llm_out
-        sq = re.sub(r"(?:\s*#[A-Za-z0-9_]+)+\s*$", "", sq).strip()
-        sq = inject_cashtag_naturally(sq, base)
+        sq = inject_cashtag_naturally(re.sub(r"(?:\s*#[A-Za-z0-9_]+)+\s*$", "", sq).strip(), base)
         return sanitize_human_post_text(f"{sq}\n\n#{base}"), xt
 
-    # ডিটারমিনিস্টিক হাই-গ্রেড ফলব্যাক
-    metric_line = (
-        f"Funding sits at {float(data['funding_pct']):+.3f}% with {data['rvol']:.1f}x relative volume."
-        if data["funding_pct"] is not None
-        else f"Closed-candle volume is running at {data['rvol']:.1f}x average with {float(data['bid_pct']):.0f}% bid book weight."
-    )
     sq = (
-        f"{tag} just moved {chg:+.2f}% to {p_str} on ${vol_m:,.1f}M volume — here is the exact {tf} {data['bias'].lower()} map.\n\n"
-        f"{metric_line} Chasing mid-range candles gets traders chopped up, so I am watching clean execution levels:\n"
+        f"{tag} moved {chg:+.2f}% to {p_str} on {data['rvol']:.1f}x RVOL — clean {tf} {data['bias'].lower()} map:\n\n"
         f"▸ Entry Zone: {data['entry_zone']}\n"
-        f"▸ Invalidation (SL): {sl}\n"
-        f"▸ Targets: {tp1} / {tp2} ({data['rr_ratio']}R)\n\n"
-        f"Are you playing the {data['bias'].lower()} continuation on {tag} or waiting for a sweep first?\n\n#{base}"
+        f"▸ Target 1 / 2: {tp1} / {tp2} ({data['rr_ratio']}R)\n"
+        f"▸ Invalidation (SL): {sl}\n\n"
+        f"Check the live {tf} structure on {tag} below before entering. Sweep or continuation?\n\n#{base}"
     )
-    xt = make_clean_x_text(
-        f"{tag} ({chg:+.2f}%) at {p_str} on {data['rvol']:.1f}x RVOL. {tf} {data['bias']} setup: SL {sl}, TP1 {tp1}.",
-        sq,
-    )
+    xt = make_clean_x_text(f"{tag} ({chg:+.2f}%) at {p_str} on {data['rvol']:.1f}x RVOL. {tf} {data['bias']} map: SL {sl}, TP1 {tp1}.", sq)
     return sanitize_human_post_text(sq), xt
 
 
 def build_top3_radar_copy(items: List[Dict[str, object]], session_info: Dict[str, object]) -> Tuple[str, str]:
-    radar_facts = []
-    tags = []
-    for it in items[:3]:
-        tags.append(str(it["cashtag"]))
-        radar_facts.append({
-            "coin": it["cashtag"],
-            "price": format_price(float(it["last_price"])),
-            "24h_change": f"{float(it['change_24h']):+.2f}%",
-            "volume_usd": f"${float(it['quote_vol_24h'])/1e6:,.1f}M",
-            "rvol": f"{it['rvol']:.1f}x",
-            "bias": it["bias"],
-            "key_target": format_price(float(it["tp1"])),
-            "invalidation": format_price(float(it["stop_loss"])),
-            "funding": f"{float(it['funding_pct']):+.3f}%" if it["funding_pct"] is not None else "spot-led",
-        })
-
-    system_prompt = (
-        "You are a Binance Futures desk analyst posting a 'Top 3 Movers Radar' on Binance Square. "
-        "Write an ultra-scannable 95-130 word post covering ONLY the 3 given coins. "
-        "Line 1 must hook readers on where liquidity is rotating right now. "
-        "Then give 3 crisp ▸ bullet lines (one per coin with its cashtag, exact price, % move, and key trigger level). "
-        "End by asking which of the 3 coins has the cleanest setup today. "
-        "ZERO extra coins, ZERO labels like 'Hook:', ZERO asterisks, ZERO hashtags."
-    )
-    user_prompt = f"SESSION: {session_info['name']}\nTOP 3 LIVE MOVERS:\n{json.dumps(radar_facts, indent=2)}\n\nGenerate JSON:"
-
-    llm_out = generate_structured_copy_llm(system_prompt, user_prompt)
+    tags = [str(it["cashtag"]) for it in items[:3]]
     footer = " ".join(f"#{it['base_coin']}" for it in items[:3])
-    if llm_out:
-        sq, xt = llm_out
-        sq = re.sub(r"(?:\s*#[A-Za-z0-9_]+)+\s*$", "", sq).strip()
-        return sanitize_human_post_text(f"{sq}\n\n{footer}"), xt
-
     bullets = "\n".join(
         f"▸ {it['cashtag']} ({float(it['change_24h']):+.2f}% at {format_price(float(it['last_price']))}) — "
-        f"{it['rvol']:.1f}x RVOL, {it['bias'].lower()} bias toward {format_price(float(it['tp1']))} (SL {format_price(float(it['stop_loss']))})"
+        f"{it['rvol']:.1f}x RVOL, {it['bias'].lower()} toward {format_price(float(it['tp1']))}"
         for it in items[:3]
     )
     sq = (
-        f"Liquidity is rotating fast in the {session_info['name']} — these 3 Binance pairs are dominating orderflow right now:\n\n"
+        f"Liquidity is rotating fast in the {session_info['name']} — top 3 Binance pairs on our radar:\n\n"
         f"{bullets}\n\n"
-        f"Which one of {' / '.join(tags)} is on your active watchlist today?\n\n{footer}"
+        f"Which of {' / '.join(tags)} has the cleanest 4H setup right now?\n\n{footer}"
     )
-    xt = make_clean_x_text(
-        f"Top 3 Binance orderflow movers right now: {', '.join(tags)}. High RVOL breakouts active in the {session_info['name']}.",
-        sq,
-    )
+    xt = make_clean_x_text(f"Top 3 Binance orderflow movers: {', '.join(tags)}. High RVOL active in the {session_info['name']}.", sq)
     return sanitize_human_post_text(sq), xt
 
 
+def build_watchlist_tracker_copy(day_num: int, items: List[Dict[str, object]]) -> Tuple[str, str]:
+    c1, c2 = items[0], items[1]
+    sq = (
+        f"30-Day 4H Institutional Watchlist — Day {day_num}/30\n\n"
+        f"No hype, no random leverage calls. Tracking high-probability 4H sweeps & RVOL setups transparently every day:\n\n"
+        f"▸ {c1['cashtag']} ({c1['bias']}) — Entry {c1['entry_zone']} | TP1 {format_price(float(c1['tp1']))} | SL {format_price(float(c1['stop_loss']))}\n"
+        f"▸ {c2['cashtag']} ({c2['bias']}) — Entry {c2['entry_zone']} | TP1 {format_price(float(c2['tp1']))} | SL {format_price(float(c2['stop_loss']))}\n\n"
+        f"Rule: Wait for the 4H candle close confirmation. Which ticker are you tracking for Day {day_num}?\n\n#{c1['base_coin']} #{c2['base_coin']}"
+    )
+    xt = make_clean_x_text(f"30-Day 4H Watchlist — Day {day_num}/30. Top focus today: {c1['cashtag']} & {c2['cashtag']}. Waiting for 4H close + RVOL.", sq)
+    return sanitize_human_post_text(sq), xt
+
+
+def build_varied_meme_post(
+    mood: str,
+    btc_snap: Dict[str, object],
+    recent_memes: List[str],
+    recent_styles: List[str],
+) -> Tuple[Dict[str, object], str, str]:
+    """বিভিন্ন ধরনের ৪টি মেমে স্টাইল অটো-রোটেট করে (Split VS, Expectation vs Reality, Emotion Bars, Terminal Quote)।"""
+    meme_library = [
+        # 1. SPLIT_VS
+        {
+            "id": "vs_pump_1", "mood": "PUMP", "style": "SPLIT_VS", "badge": "RETAIL vs DESK",
+            "top": "When a 15m green candle pumps +8% straight into 4H resistance",
+            "left_t": "Retail 50x Long", "left_b": "Market buys the absolute top because 'it will never pull back'",
+            "right_t": "Institutional Desk", "right_b": "Waits for the liquidity sweep & 4H reclaim on rising RVOL",
+            "punch": "Green candles feel safest right before they turn into exit liquidity.",
+        },
+        {
+            "id": "vs_chop_1", "mood": "CHOP", "style": "SPLIT_VS", "badge": "CHOP SURVIVAL",
+            "top": "Low-volume sideways chop is built for one thing only",
+            "left_t": "Over-Trader", "left_b": "Forces 12 trades inside a 1% range and gets stopped both ways",
+            "right_t": "Disciplined Desk", "right_b": "Protects capital in thin chop and strikes when RVOL > 1.5x",
+            "punch": "Sitting on your hands during thin volume is an active position.",
+        },
+        # 2. EXPECTATION_REALITY
+        {
+            "id": "exp_lev_1", "mood": "ANY", "style": "EXPECTATION_REALITY", "badge": "EXPECTATION vs REALITY",
+            "top": "Opening a 50x futures position right before a major session open",
+            "left_b": "Turning $100 into $10,000 in one clean vertical candle before dinner.",
+            "right_b": "Getting wicked out by 0.6% in 45 seconds right before price hits your exact TP.",
+            "punch": "Right direction + wrong leverage = donated margin.",
+        },
+        {
+            "id": "exp_sl_1", "mood": "DUMP", "style": "EXPECTATION_REALITY", "badge": "STOP LOSS MEME",
+            "top": "Removing your stop loss because 'it looks like a fakeout'",
+            "left_b": "Price bounces immediately from my entry and I look like a genius.",
+            "right_b": "Watching a -1% scalp turn into a 'long-term community investment'.",
+            "punch": "A small stop loss is a business expense; no stop loss is an account reset.",
+        },
+        # 3. EMOTION_BARS
+        {
+            "id": "bars_habits_1", "mood": "ANY", "style": "EMOTION_BARS", "badge": "TRADER STATS",
+            "top": "Where retail futures traders actually spend their energy:",
+            "bars": [
+                ("Staring at 1-minute candles at 3 AM", 96, "#F43F5E"),
+                ("Moving stop loss 'just a tiny bit lower'", 82, "#F59E0B"),
+                ("Actually waiting for the 4H candle close", 11, "#10B981"),
+            ],
+            "punch": "Less screen stress, higher timeframe structure, cleaner PnL.",
+        },
+        {
+            "id": "bars_liq_1", "mood": "DUMP", "style": "EMOTION_BARS", "badge": "LIQUIDATION METER",
+            "top": "Why most breakout trades fail in crypto futures:",
+            "bars": [
+                ("Entering mid-range with zero RVOL check", 91, "#F43F5E"),
+                ("Ignoring higher-timeframe liquidity sweeps", 79, "#F59E0B"),
+                ("Waiting for sweep + reclaim confirmation", 14, "#10B981"),
+            ],
+            "punch": "The market hunts stops first, then rewards the patient second.",
+        },
+        # 4. TERMINAL_QUOTE
+        {
+            "id": "quote_wick_1", "mood": "CHOP", "style": "TERMINAL_QUOTE", "badge": "DESK TRUTH",
+            "top": "Wicks are designed to liquidate impatient leverage. 4H candle closes reveal real intent.",
+            "punch": "Never marry a 5-minute wick in a 4-hour structure.",
+        },
+        {
+            "id": "quote_fomo_1", "mood": "PUMP", "style": "TERMINAL_QUOTE", "badge": "FOMO CHECK",
+            "top": "Missing a trade costs you $0. Chasing a green candle costs you your week.",
+            "punch": "There is always another clean liquidity setup tomorrow.",
+        },
+    ]
+
+    # Prefer matching mood or ANY, avoid recent meme IDs and last meme style
+    last_style = recent_styles[-1] if recent_styles else ""
+    pool = [m for m in meme_library if m["mood"] in (mood, "ANY") and m["id"] not in recent_memes]
+    diff_style = [m for m in pool if m["style"] != last_style]
+    picked = random.choice(diff_style or pool or meme_library)
+
+    btc_p = format_price(float(btc_snap.get("last_price", 0.0)))
+    btc_chg = float(btc_snap.get("change_24h", 0.0))
+    sq = (
+        f"{picked['punch']}\n\n"
+        f"With $BTC at {btc_p} ({btc_chg:+.2f}%), discipline beats adrenaline every single session. "
+        f"Wait for the sweep, wait for the 4H close, and respect your invalidation.\n\n"
+        f"Be honest — how relatable is this right now? 👇\n\n#BTC #ETH"
+    )
+    xt = make_clean_x_text(f"{picked['punch']} $BTC at {btc_p} ({btc_chg:+.2f}%). Relatable?", sq)
+    return picked, sanitize_human_post_text(sq), xt
+
+
 def build_news_catalyst_copy(news_item: Dict[str, str], coin_snap: Dict[str, object]) -> Tuple[str, str]:
-    tag = str(coin_snap["cashtag"])
-    base = str(coin_snap["base_coin"])
+    tag, base = str(coin_snap["cashtag"]), str(coin_snap["base_coin"])
     p_str = format_price(float(coin_snap["last_price"])) if float(coin_snap["last_price"]) > 0 else "current levels"
     chg = float(coin_snap["change_24h"])
-
-    system_prompt = (
-        "You are a sharp crypto market analyst reacting to a fresh (<24h) breaking crypto catalyst on Binance Square. "
-        "Write 95-125 words: start with one bold contrarian hook containing the cashtag, follow with two crisp paragraphs "
-        "connecting the exact headline to real trader positioning and live price action, and finish with a polarizing comment question. "
-        "STRICT: Stick ONLY to facts in the headline/summary. Never invent dates, years, or extra news. ZERO labels, ZERO asterisks, ZERO hashtags."
-    )
-    user_prompt = (
-        f"Source: {news_item['source']}\nHeadline: {news_item['title']}\n"
-        f"Summary: {news_item['summary']}\nLive Price: {tag} at {p_str} ({chg:+.2f}% 24h)\n\nGenerate JSON:"
-    )
-
-    llm_out = generate_structured_copy_llm(system_prompt, user_prompt)
-    if llm_out:
-        sq, xt = llm_out
-        sq = re.sub(r"(?:\s*#[A-Za-z0-9_]+)+\s*$", "", sq).strip()
-        sq = inject_cashtag_naturally(sq, base)
-        return sanitize_human_post_text(f"{sq}\n\n#{base}"), xt
-
     sq = (
         f"Most traders are underestimating how this {tag} catalyst shifts short-term positioning.\n\n"
         f"{news_item['title']}.\n\n"
@@ -1307,33 +1316,9 @@ def build_news_catalyst_copy(news_item: Dict[str, str], coin_snap: Dict[str, obj
 
 
 def build_debate_copy(data: Dict[str, object]) -> Tuple[str, str]:
-    tag = str(data["cashtag"])
-    base = str(data["base_coin"])
-    p_str = format_price(float(data["last_price"]))
-    sup = format_price(float(data["support"]))
-    res = format_price(float(data["resistance"]))
+    tag, base = str(data["cashtag"]), str(data["base_coin"])
+    p_str, sup, res = format_price(float(data["last_price"])), format_price(float(data["support"])), format_price(float(data["resistance"]))
     chg = float(data["change_24h"])
-
-    system_prompt = (
-        "You are a crypto trader sparking a sharp Bull-vs-Bear debate on Binance Square. "
-        "Write 45-65 words with a punchy opening sentence mentioning the cashtag and exact % move, "
-        "followed by a short question and three choices strictly on separate lines: [A], [B], [C]. "
-        "Use ONLY the single given cashtag. ZERO labels, ZERO asterisks, ZERO hashtags."
-    )
-    user_prompt = (
-        f"Coin: {tag} at {p_str} ({chg:+.2f}% 24h, RVOL {data['rvol']:.1f}x). "
-        f"Bull breakout above {res}, Bear flush to {sup}.\nGenerate JSON:"
-    )
-
-    llm_out = generate_structured_copy_llm(system_prompt, user_prompt)
-    if llm_out:
-        sq, xt = llm_out
-        sq = re.sub(r"(?:\s*#[A-Za-z0-9_]+)+\s*$", "", sq).strip()
-        sq = inject_cashtag_naturally(sq, base)
-        # নিশ্চিত করা যে [A], [B], [C] আলাদা লাইনে আছে
-        sq = re.sub(r"\s*(\[[ABC]\])", r"\n\1", sq)
-        return sanitize_human_post_text(f"{sq}\n\n#{base}"), xt
-
     sq = (
         f"{tag} just ripped {chg:+.2f}% to {p_str} on {data['rvol']:.1f}x volume — bulls and bears are locked in a battle.\n\n"
         f"Which level hits first before daily close?\n"
@@ -1347,14 +1332,132 @@ def build_debate_copy(data: Dict[str, object]) -> Tuple[str, str]:
 
 
 # ---------------------------------------------------------------------------
-# PUBLISHING & CROSS-PLATFORM DISTRIBUTION
+# 4-FORMAT AUTO-ROTATING REMOTION REEL EXPORTER
+# ---------------------------------------------------------------------------
+
+def export_4format_remotion_reel_package(
+    reel_format: str,
+    primary_data: Dict[str, object],
+    top3_items: List[Dict[str, object]],
+    news_item: Optional[Dict[str, str]],
+    session_info: Dict[str, object],
+    output_dir: str,
+) -> Dict[str, object]:
+    """
+    Exports props JSON + Gemini 3.8 Flash TTS WAV for all 4 dynamic Remotion formats:
+      - TOP3_COUNTDOWN
+      - BREAKING_NEWS
+      - PSYCHOLOGY_VS
+      - SNIPER_4H
+    """
+    base = str(primary_data["base_coin"])
+    p_str = format_price(float(primary_data["last_price"]))
+    tp1 = format_price(float(primary_data["tp1"]))
+    sl = format_price(float(primary_data["stop_loss"]))
+    chg = float(primary_data["change_24h"])
+
+    if reel_format == "TOP3_COUNTDOWN" and len(top3_items) >= 3:
+        m1, m2, m3 = top3_items[0], top3_items[1], top3_items[2]
+        reel_script = (
+            f"Here are the top three high-volume crypto movers rotating liquidity right now. "
+            f"Number three, {m3['base_coin']}, moving {float(m3['change_24h']):+.1f} percent with {m3['rvol']:.1f}x volume. "
+            f"Number two, {m2['base_coin']}, pushing {float(m2['change_24h']):+.1f} percent near {format_price(float(m2['last_price']))}. "
+            f"And number one on our radar, {m1['base_coin']}, ripping {float(m1['change_24h']):+.1f} percent with strong orderflow. "
+            f"Which of these three are you watching next?"
+        )
+    elif reel_format == "BREAKING_NEWS" and news_item:
+        reel_script = (
+            f"Breaking crypto catalyst hitting the tape right now. "
+            f"{news_item['title']}. "
+            f"While retail reacts emotionally to the headline, {base} is trading near {p_str} with {abs(chg):.1f} percent volatility. "
+            f"Watch how liquidity behaves around {tp1} and {sl} before taking any leverage. "
+            f"Is this catalyst bullish continuation or a classic liquidity trap?"
+        )
+    elif reel_format == "PSYCHOLOGY_VS":
+        reel_script = (
+            f"Here is why ninety-five percent of retail futures traders lose at fifty-x leverage. "
+            f"Retail chases green candles right into resistance and places tight stops inside obvious liquidity pools. "
+            f"Institutional desks wait for those stops to get swept first, then enter only after a clean four-hour close and rising volume. "
+            f"Stop donating margin. Are you trading structure or emotion?"
+        )
+    else:
+        reel_format = "SNIPER_4H"
+        reel_script = (
+            f"{base} just moved {abs(chg):.1f} percent during the {session_info['name']}, trapping impatient futures traders mid-range. "
+            f"On the four-hour chart near {p_str}, relative volume is running at {primary_data['rvol']:.1f} times average. "
+            f"Wait for three confirmations: a clean liquidity sweep, a decisive four-hour candle close, and expanding volume. "
+            f"Key target sits at {tp1}, with strict invalidation at {sl}. Sweep or reclaim?"
+        )
+
+    reel_dir = Path(output_dir) / "remotion_package"
+    reel_dir.mkdir(parents=True, exist_ok=True)
+    wav_path = str(reel_dir / "voiceover.wav")
+    generated_wav = generate_gemini_tts_wav(reel_script, wav_path)
+
+    duration_in_frames = 960  # Default 32s @ 30fps
+    if generated_wav and Path(generated_wav).exists():
+        try:
+            with wave.open(generated_wav, "rb") as wf:
+                dur_sec = wf.getnframes() / float(max(wf.getframerate(), 1))
+                duration_in_frames = max(300, int((dur_sec + 1.5) * 30))
+        except Exception:
+            pass
+
+    props = {
+        "format": reel_format,
+        "durationInFrames": duration_in_frames,
+        "brand": "AlphaPulse Insights",
+        "handle": "@AlphaPulseDesk",
+        "session": session_info["name"],
+        "symbol": f"{base}USDT",
+        "cashtag": f"${base}",
+        "price": p_str,
+        "change24h": f"{chg:+.2f}%",
+        "bias": primary_data["bias"],
+        "rvol": f"{primary_data['rvol']:.2f}x",
+        "entryZone": primary_data["entry_zone"],
+        "tp1": tp1,
+        "sl": sl,
+        "script": reel_script,
+        "audioFile": "voiceover.wav" if generated_wav else "",
+        "top3": [
+            {
+                "rank": idx + 1,
+                "coin": str(it["base_coin"]),
+                "price": format_price(float(it["last_price"])),
+                "change": f"{float(it['change_24h']):+.1f}%",
+                "rvol": f"{it['rvol']:.1f}x",
+            }
+            for idx, it in enumerate(top3_items[:3])
+        ],
+        "news": {
+            "source": news_item["source"] if news_item else "Market Tape",
+            "headline": news_item["title"] if news_item else f"{base} Liquidity Shock Hits Major 4H Level",
+        },
+        "psychology": {
+            "hook": "WHY 95% OF TRADERS LOSE AT 50X",
+            "retail": "FOMO buys green candles right into 4H supply & gets swept.",
+            "pro": "Waits for stop sweep + 4H candle close + expanding RVOL.",
+            "verdict": "Patience transfers margin from retail to disciplined desks.",
+        },
+        "candles": [
+            {"o": o, "h": h, "l": l, "c": c}
+            for o, h, l, c in zip(primary_data["opens"][-16:], primary_data["highs"][-16:], primary_data["lows"][-16:], primary_data["closes"][-16:])
+        ],
+    }
+    props_path = reel_dir / "reel_props.json"
+    props_path.write_text(json.dumps(props, indent=2), encoding="utf-8")
+    return {"format": reel_format, "props_path": str(props_path.resolve()), "wav_path": generated_wav, "script": reel_script}
+
+
+# ---------------------------------------------------------------------------
+# PUBLISHING & DISTRIBUTION
 # ---------------------------------------------------------------------------
 
 def get_current_global_session() -> Dict[str, object]:
     hour = datetime.datetime.now(datetime.timezone.utc).hour
     for key, session in GLOBAL_SESSIONS.items():
-        start_h, end_h = session["utc_hours"]
-        if start_h <= hour < end_h:
+        if session["utc_hours"][0] <= hour < session["utc_hours"][1]:
             return {"key": key, **session}
     return {"key": "ASIA_PEAK", **GLOBAL_SESSIONS["ASIA_PEAK"]}
 
@@ -1373,7 +1476,6 @@ def find_square_skill_scripts_dir(custom_path: Optional[str] = None) -> Optional
 
 
 def extract_urls_from_publish_result(pub_result: Dict[str, object]) -> Tuple[Optional[str], str]:
-    """সব ধরনের stdout/JSON ফরম্যাট থেকে সরাসরি পোস্ট URL এবং CDN ইমেজ URL বের করে।"""
     image_url: Optional[str] = None
     post_url: Optional[str] = pub_result.get("post_url") if isinstance(pub_result, dict) else None
     stdout = str(pub_result.get("stdout", "")) if isinstance(pub_result, dict) else ""
@@ -1389,11 +1491,7 @@ def extract_urls_from_publish_result(pub_result: Dict[str, object]) -> Tuple[Opt
                 post_url = clean_url(m_post.group(1))
 
     if not post_url and stdout:
-        m_id = re.search(
-            r'(?:(?:^|\s)ID\s*:\s*|/cpos/|"(?:id|contentId|postId)"\s*:\s*"?)(\d{10,25})',
-            stdout,
-            re.IGNORECASE | re.MULTILINE,
-        )
+        m_id = re.search(r'(?:(?:^|\s)ID\s*:\s*|/cpos/|"(?:id|contentId|postId)"\s*:\s*"?)(\d{10,25})', stdout, re.IGNORECASE | re.MULTILINE)
         if m_id:
             post_url = f"{SQUARE_POST_BASE_URL}{m_id.group(1)}"
         else:
@@ -1401,19 +1499,11 @@ def extract_urls_from_publish_result(pub_result: Dict[str, object]) -> Tuple[Opt
             if m_link:
                 post_url = clean_url(m_link.group(1))
 
-    final_post_url = (
-        clean_url(post_url)
-        if (post_url and "unavailable" not in str(post_url) and "DRY_RUN" not in str(post_url))
-        else PROFILE_FALLBACK_URL
-    )
+    final_post_url = clean_url(post_url) if (post_url and "unavailable" not in str(post_url) and "DRY_RUN" not in str(post_url)) else PROFILE_FALLBACK_URL
     return image_url, final_post_url
 
-def publish_to_binance_square(
-    post_text: str,
-    image_paths: List[str],
-    square_skill_dir: Optional[str] = None,
-    dry_run: bool = False,
-) -> Dict[str, object]:
+
+def publish_to_binance_square(post_text: str, image_paths: List[str], square_skill_dir: Optional[str] = None, dry_run: bool = False) -> Dict[str, object]:
     if dry_run:
         return {"status": "DRY_RUN_SUCCESS", "post_url": f"{SQUARE_POST_BASE_URL}DRY_RUN", "images": image_paths}
 
@@ -1426,24 +1516,17 @@ def publish_to_binance_square(
         env = {**os.environ, "BINANCE_SQUARE_OPENAPI_KEY": api_key}
         resolved = [str(Path(p).resolve()) for p in image_paths if Path(p).exists()]
         if resolved:
-            cmd = ["node", str(scripts_dir / "post-image.mjs"), "--text", post_text, "--images", ",".join(resolved)]
-            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=65)
+            proc = subprocess.run(["node", str(scripts_dir / "post-image.mjs"), "--text", post_text, "--images", ",".join(resolved)], env=env, capture_output=True, text=True, timeout=65)
             if proc.returncode == 0:
                 return {"status": "PUBLISHED_WITH_IMAGES", "stdout": proc.stdout.strip(), "images": resolved}
             print(f"[WARN] post-image.mjs failed ({proc.stderr}), falling back to text OpenAPI.")
         else:
-            cmd = ["node", str(scripts_dir / "post-text.mjs"), "--text", post_text]
-            proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=45)
+            proc = subprocess.run(["node", str(scripts_dir / "post-text.mjs"), "--text", post_text], env=env, capture_output=True, text=True, timeout=45)
             if proc.returncode == 0:
                 return {"status": "PUBLISHED_PURE_TEXT", "stdout": proc.stdout.strip(), "images": []}
 
     payload = json.dumps({"bodyTextOnly": post_text}).encode("utf-8")
-    req = urllib.request.Request(
-        clean_url(BINANCE_SQUARE_OPENAPI_URL),
-        data=payload,
-        headers={"X-Square-OpenAPI-Key": api_key, "Content-Type": "application/json", "clienttype": "binanceSkill"},
-        method="POST",
-    )
+    req = urllib.request.Request(clean_url(BINANCE_SQUARE_OPENAPI_URL), data=payload, headers={"X-Square-OpenAPI-Key": api_key, "Content-Type": "application/json", "clienttype": "binanceSkill"}, method="POST")
     with urllib.request.urlopen(req, timeout=20) as resp:
         result = json.loads(resp.read().decode("utf-8"))
     if result.get("code") == "000000":
@@ -1453,8 +1536,7 @@ def publish_to_binance_square(
 
 
 def broadcast_to_telegram(post_text: str, image_path: Optional[str], square_url: str) -> bool:
-    bot_token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
-    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    bot_token, chat_id = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip(), os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if not (bot_token and chat_id):
         return False
     full_msg = f"{post_text}\n\n🔗 View on Binance Square:\n{square_url}"
@@ -1473,8 +1555,7 @@ def broadcast_to_telegram(post_text: str, image_path: Optional[str], square_url:
                 return bool(json.loads(resp.read().decode("utf-8")).get("ok"))
 
         url = clean_url(f"{TG_API_HOST}/bot{bot_token}/sendMessage")
-        payload = json.dumps({"chat_id": chat_id, "text": full_msg[:4090]}).encode("utf-8")
-        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        req = urllib.request.Request(url, data=json.dumps({"chat_id": chat_id, "text": full_msg[:4090]}).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=15) as resp:
             return bool(json.loads(resp.read().decode("utf-8")).get("ok"))
     except Exception as exc:
@@ -1482,31 +1563,16 @@ def broadcast_to_telegram(post_text: str, image_path: Optional[str], square_url:
         return False
 
 
-def broadcast_to_webhook(
-    post_text: str,
-    x_text: str,
-    image_url: Optional[str],
-    square_url: str,
-    coin: str,
-) -> bool:
+def broadcast_to_webhook(post_text: str, x_text: str, image_url: Optional[str], square_url: str, coin: str, pillar: str = "SETUP") -> bool:
     webhook_url = os.environ.get("MAKE_WEBHOOK_URL", "").strip()
     if not webhook_url:
         return False
     payload = {
-        "text": post_text.strip(),
-        "x_text": make_clean_x_text(x_text, post_text),
-        "image_url": image_url or "",
-        "has_image": bool(image_url),
-        "square_url": clean_url(square_url),
-        "coin": coin,
+        "pillar": pillar, "text": post_text.strip(), "x_text": make_clean_x_text(x_text, post_text),
+        "image_url": image_url or "", "has_image": bool(image_url), "square_url": clean_url(square_url), "coin": coin,
     }
     try:
-        req = urllib.request.Request(
-            webhook_url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST",
-        )
+        req = urllib.request.Request(webhook_url, data=json.dumps(payload).encode("utf-8"), headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(req, timeout=20) as resp:
             return resp.status in (200, 201, 204)
     except Exception as exc:
@@ -1522,23 +1588,52 @@ def run_single_cycle(
     output_dir: str,
     memory_file: str = "./bot_memory.json",
     force_format: Optional[str] = None,
+    force_reel_format: Optional[str] = None,
     square_skill_dir: Optional[str] = None,
     dry_run: bool = False,
 ) -> Dict[str, object]:
     session_info = get_current_global_session()
     memory = load_bot_memory(memory_file)
-    pillar = choose_next_pillar(memory["recent_pillars"], force_format=force_format)
+    pillar = choose_next_pillar(list(memory["recent_pillars"]), force_format=force_format)
 
-    image_list: List[str] = []
-    used_coins: List[str] = []
-    news_hash: Optional[str] = None
-    subtype: Optional[str] = None
+    image_list, used_coins = [], []
+    news_hash, subtype, meme_id, meme_style, reel_fmt = None, None, None, None, None
+    reel_pkg = None
     post_text, x_text = "", ""
 
+    if pillar == "WATCHLIST_TRACKER":
+        today_str = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        day_num = int(memory.get("challenge_day", 0))
+        if memory.get("last_challenge_date") != today_str:
+            day_num = (day_num % 30) + 1
+            memory["challenge_day"], memory["last_challenge_date"] = day_num, today_str
+        elif day_num == 0:
+            day_num = 1
+            memory["challenge_day"] = 1
+
+        analyzed = []
+        for m in pick_top_movers(list(memory["recent_coins"]), count=2, min_abs_change=3.0):
+            try:
+                analyzed.append(build_locked_coin_analysis(m, timeframe="4h"))
+            except Exception:
+                continue
+        if len(analyzed) >= 2:
+            used_coins = [str(a["base_coin"]) for a in analyzed[:2]]
+            post_text, x_text = build_watchlist_tracker_copy(day_num, analyzed[:2])
+            image_list.append(generate_watchlist_tracker_card(day_num, analyzed[:2], str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, f"day-{day_num}"))))
+        else:
+            pillar = "FUTURES_ORDERFLOW_SETUP"
+
+    if pillar == "MEME_POST":
+        mood, btc_snap = detect_market_mood()
+        picked, post_text, x_text = build_varied_meme_post(mood, btc_snap, list(memory.get("recent_memes", [])), list(memory.get("recent_meme_styles", [])))
+        meme_id, meme_style = str(picked["id"]), str(picked["style"])
+        used_coins = ["BTC"]
+        image_list.append(generate_varied_meme_card(picked, mood, "$BTC", str(Path(output_dir) / build_seo_image_filename("btc", pillar, f"{meme_style.lower()}-{mood.lower()}"))))
+
     if pillar == "TOP3_MARKET_RADAR":
-        movers = pick_top_movers(memory["recent_coins"], count=3, min_abs_change=3.0)
-        analyzed: List[Dict[str, object]] = []
-        for m in movers:
+        analyzed = []
+        for m in pick_top_movers(list(memory["recent_coins"]), count=3, min_abs_change=3.0):
             try:
                 analyzed.append(build_locked_coin_analysis(m, timeframe="4h"))
             except Exception:
@@ -1546,111 +1641,91 @@ def run_single_cycle(
         if len(analyzed) >= 3:
             used_coins = [str(a["base_coin"]) for a in analyzed[:3]]
             post_text, x_text = build_top3_radar_copy(analyzed[:3], session_info)
-            img = generate_top3_radar_card(
-                analyzed[:3], session_info,
-                str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, "top3-radar")),
-            )
-            image_list.append(img)
+            image_list.append(generate_top3_radar_card(analyzed[:3], session_info, str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, "top3-radar"))))
         else:
             pillar = "FUTURES_ORDERFLOW_SETUP"
 
     if pillar == "CATALYST_OR_DEBATE":
-        last_sub = memory["recent_subtypes"][-1] if memory["recent_subtypes"] else ""
-        want_news = (last_sub != "NEWS") and (random.random() < 0.55)
-        news_item = fetch_fresh_crypto_news(memory["recent_news_hashes"]) if want_news else None
-
+        recent_subs = list(memory["recent_subtypes"])
+        want_news = (not recent_subs or recent_subs[-1] != "NEWS") and (random.random() < 0.55)
+        news_item = fetch_fresh_crypto_news(list(memory["recent_news_hashes"])) if want_news else None
         if news_item:
-            subtype = "NEWS"
-            news_hash = news_item["hash"]
-            base_coin = news_item["coin"]
+            subtype, news_hash, base_coin = "NEWS", news_item["hash"], news_item["coin"]
             used_coins = [base_coin]
             snap = fetch_single_coin_snapshot(base_coin)
             post_text, x_text = build_news_catalyst_copy(news_item, snap)
-            img = generate_news_editorial_card(
-                news_item, snap,
-                str(Path(output_dir) / build_seo_image_filename(base_coin, pillar, "catalyst")),
-            )
-            image_list.append(img)
+            image_list.append(generate_news_editorial_card(news_item, snap, str(Path(output_dir) / build_seo_image_filename(base_coin, pillar, "catalyst"))))
         else:
             subtype = "DEBATE"
-            mover = pick_top_movers(memory["recent_coins"], count=1, min_abs_change=6.0)[0]
-            data = build_locked_coin_analysis(mover, timeframe="4h")
+            data = build_locked_coin_analysis(pick_top_movers(list(memory["recent_coins"]), count=1, min_abs_change=6.0)[0], timeframe="4h")
             used_coins = [str(data["base_coin"])]
             post_text, x_text = build_debate_copy(data)
-            img = generate_debate_battle_card(
-                data,
-                str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, "battle")),
-            )
-            image_list.append(img)
+            image_list.append(generate_debate_battle_card(data, str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, "battle"))))
 
-    if pillar == "FUTURES_ORDERFLOW_SETUP":
-        tf = random.choice(["4h", "4h", "1h"])
-        mover = pick_top_movers(memory["recent_coins"], count=1, min_abs_change=4.0)[0]
-        data = build_locked_coin_analysis(mover, timeframe=tf)
+    if pillar in ("FUTURES_ORDERFLOW_SETUP", "REEL_PACKAGE"):
+        tf = "4h" if pillar == "REEL_PACKAGE" else random.choice(["4h", "4h", "1h"])
+        top3_raw = pick_top_movers(list(memory["recent_coins"]), count=3, min_abs_change=3.0)
+        analyzed_top3 = []
+        for m in top3_raw:
+            try:
+                analyzed_top3.append(build_locked_coin_analysis(m, timeframe=tf))
+            except Exception:
+                continue
+        if not analyzed_top3:
+            btc_t = fetch_binance_spot_json("/api/v3/ticker/24hr?symbol=BTCUSDT", timeout=10)
+            if isinstance(btc_t, dict):
+                analyzed_top3.append(build_locked_coin_analysis(btc_t, timeframe=tf))
+        data = analyzed_top3[0]
         used_coins = [str(data["base_coin"])]
         post_text, x_text = build_orderflow_setup_copy(data, session_info)
-        img = generate_orderflow_setup_chart(
-            data, session_info,
-            str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, f"{tf}-orderflow")),
-        )
-        image_list.append(img)
+        image_list.append(generate_orderflow_setup_chart(data, session_info, str(Path(output_dir) / build_seo_image_filename(used_coins[0], pillar, f"{tf}-orderflow"))))
 
-    pub_result = publish_to_binance_square(
-        post_text=post_text,
-        image_paths=image_list,
-        square_skill_dir=square_skill_dir,
-        dry_run=dry_run,
-    )
+        if pillar == "REEL_PACKAGE":
+            reel_fmt = choose_next_reel_format(list(memory.get("recent_reel_formats", [])), force_reel=force_reel_format)
+            news_for_reel = fetch_fresh_crypto_news(list(memory["recent_news_hashes"])) if reel_fmt == "BREAKING_NEWS" else None
+            reel_pkg = export_4format_remotion_reel_package(reel_fmt, data, analyzed_top3, news_for_reel, session_info, output_dir)
+
+    pub_result = publish_to_binance_square(post_text=post_text, image_paths=image_list, square_skill_dir=square_skill_dir, dry_run=dry_run)
     img_url, sq_url = extract_urls_from_publish_result(pub_result)
     first_img = image_list[0] if image_list else None
     primary_coin = used_coins[0] if used_coins else "BTC"
 
     tg_ok = False if dry_run else broadcast_to_telegram(post_text, first_img, sq_url)
-    wh_ok = False if dry_run else broadcast_to_webhook(post_text, x_text, img_url, sq_url, primary_coin)
+    wh_ok = False if dry_run else broadcast_to_webhook(post_text, x_text, img_url, sq_url, primary_coin, pillar=pillar)
 
     if not dry_run:
-        save_bot_memory(memory_file, memory, used_coins, pillar, news_hash=news_hash, subtype=subtype)
+        save_bot_memory(memory_file, memory, used_coins, pillar, news_hash=news_hash, subtype=subtype, meme_id=meme_id, meme_style=meme_style, reel_format=reel_fmt)
 
     return {
-        "pillar": pillar,
-        "coins": used_coins,
-        "session": session_info["name"],
-        "images": image_list,
-        "image_url": img_url,
-        "square_url": sq_url,
-        "post_text": post_text,
-        "x_text": x_text,
-        "publish_result": pub_result,
-        "telegram_synced": tg_ok,
-        "webhook_synced": wh_ok,
+        "pillar": pillar, "coins": used_coins, "session": session_info["name"],
+        "images": image_list, "image_url": img_url, "square_url": sq_url,
+        "post_text": post_text, "x_text": x_text, "reel_package": reel_pkg,
+        "publish_result": pub_result, "telegram_synced": tg_ok, "webhook_synced": wh_ok,
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Binance Square V6.1 Production Audited Auto-Bot")
+    parser = argparse.ArgumentParser(description="Binance Square V7.2 Auto-Bot (5 Posts/Day + 4-Style Memes + 4-Format Remotion Reels)")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument(
-        "--format",
-        choices=["FUTURES_ORDERFLOW_SETUP", "TOP3_MARKET_RADAR", "CATALYST_OR_DEBATE"],
-    )
+    parser.add_argument("--format", choices=["FUTURES_ORDERFLOW_SETUP", "TOP3_MARKET_RADAR", "WATCHLIST_TRACKER", "MEME_POST", "CATALYST_OR_DEBATE", "REEL_PACKAGE"])
+    parser.add_argument("--reel-format", choices=REEL_FORMATS, default=None)
     parser.add_argument("--output-dir", default="./generated_charts")
     parser.add_argument("--memory-file", default="./bot_memory.json")
     parser.add_argument("--square-skill-dir", default=os.environ.get("SQUARE_SKILL_DIR", ""))
     args = parser.parse_args()
 
     res = run_single_cycle(
-        output_dir=args.output_dir,
-        memory_file=args.memory_file,
-        force_format=args.format,
-        square_skill_dir=args.square_skill_dir or None,
-        dry_run=args.dry_run,
+        output_dir=args.output_dir, memory_file=args.memory_file, force_format=args.format,
+        force_reel_format=args.reel_format, square_skill_dir=args.square_skill_dir or None, dry_run=args.dry_run,
     )
     print("=" * 78)
     print(f"[PILLAR]  {res['pillar']} | [COINS] {res['coins']} | [SESSION] {res['session']}")
     print(f"[FILES]   {res['images']}")
     print(f"[IMG URL] {res['image_url']}")
     print(f"[SQ URL]  {res['square_url']}")
+    if res.get("reel_package"):
+        print(f"[REEL]    {res['reel_package']}")
     print("-" * 78)
     print("BINANCE SQUARE POST:\n" + str(res["post_text"]))
     print("-" * 78)
