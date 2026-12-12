@@ -1,28 +1,24 @@
-name: Binance Square V7.3 AutoDesk (5 Posts/Day + 3-Tier Memes + 4-Format Reels)
+name: Binance Square V7.3 AutoDesk (5 Posts/Day • 100% Automated)
 
 on:
   schedule:
     # 5 Daily Slots (UTC -> BST = UTC+6)
-    - cron: "15 2 * * *"   # 08:15 AM BST — Morning Watchlist / Setup
+    - cron: "15 2 * * *"   # 08:15 AM BST — 30-Day Watchlist Tracker
     - cron: "30 7 * * *"   # 01:30 PM BST — London Open Setup / Radar
     - cron: "30 10 * * *"  # 04:30 PM BST — 3-Tier Meme Slot
     - cron: "30 13 * * *"  # 07:30 PM BST — US Overlap Setup / Catalyst
-    - cron: "35 15 * * *"  # 09:35 PM BST — Daily Reel Package / Close
+    - cron: "35 15 * * *"  # 09:35 PM BST — Daily Close Setup / Debate
   workflow_dispatch:
     inputs:
       force_format:
-        description: "Force Pillar (FUTURES_ORDERFLOW_SETUP, TOP3_MARKET_RADAR, WATCHLIST_TRACKER, MEME_POST, CATALYST_OR_DEBATE, REEL_PACKAGE)"
-        required: false
-        default: ""
-      force_reel_format:
-        description: "Force Reel Format (TOP3_COUNTDOWN, BREAKING_NEWS, PSYCHOLOGY_VS, SNIPER_4H)"
+        description: "Force Pillar (FUTURES_ORDERFLOW_SETUP, TOP3_MARKET_RADAR, WATCHLIST_TRACKER, MEME_POST, CATALYST_OR_DEBATE)"
         required: false
         default: ""
 
 jobs:
   publish-square-post:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
 
     steps:
       - name: Checkout Repository
@@ -82,8 +78,6 @@ jobs:
               echo "format=WATCHLIST_TRACKER" >> $GITHUB_OUTPUT
             elif [ "$HOUR" -eq 10 ]; then
               echo "format=MEME_POST" >> $GITHUB_OUTPUT
-            elif [ "$HOUR" -eq 15 ]; then
-              echo "format=REEL_PACKAGE" >> $GITHUB_OUTPUT
             else
               echo "format=" >> $GITHUB_OUTPUT
             fi
@@ -98,34 +92,12 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
-          GEMINI_TTS_VOICE: "Charon"
-          GEMINI_TTS_TEMP: "0.85"
         run: |
           ARGS=("--once" "--square-skill-dir" "square-post")
           if [ -n "${{ steps.slot.outputs.format }}" ]; then
             ARGS+=("--format" "${{ steps.slot.outputs.format }}")
           fi
-          if [ -n "${{ github.event.inputs.force_reel_format }}" ]; then
-            ARGS+=("--reel-format" "${{ github.event.inputs.force_reel_format }}")
-          fi
           python binance_square_autobot.py "${ARGS[@]}"
-
-      - name: Render Remotion 9:16 Reel (if remotion_reels/ exists)
-        if: hashFiles('remotion_reels/package.json') != '' && hashFiles('generated_charts/remotion_package/reel_props.json') != ''
-        run: |
-          mkdir -p remotion_reels/public
-          cp generated_charts/remotion_package/voiceover.wav remotion_reels/public/voiceover.wav || true
-          cd remotion_reels
-          if [ -f package-lock.json ]; then npm ci --quiet; else npm install --no-audit --no-fund --quiet; fi
-          npx remotion render AlphaPulseReel ../generated_charts/remotion_package/final_reel.mp4 --props=../generated_charts/remotion_package/reel_props.json
-
-      - name: Upload Generated Reel Artifact
-        if: hashFiles('generated_charts/remotion_package/reel_props.json') != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: alphapulse-reel-package-${{ github.run_id }}
-          path: generated_charts/remotion_package/
-          retention-days: 7
 
       - name: Save Updated Bot Memory Cache
         if: always()
