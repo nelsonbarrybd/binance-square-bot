@@ -113,9 +113,10 @@ jobs:
       - name: Render Remotion 9:16 Reel (if remotion_reels/ exists)
         if: hashFiles('remotion_reels/package.json') != '' && hashFiles('generated_charts/remotion_package/reel_props.json') != ''
         run: |
+          mkdir -p remotion_reels/public
           cp generated_charts/remotion_package/voiceover.wav remotion_reels/public/voiceover.wav || true
           cd remotion_reels
-          npm ci --quiet
+          if [ -f package-lock.json ]; then npm ci --quiet; else npm install --no-audit --no-fund --quiet; fi
           npx remotion render AlphaPulseReel ../generated_charts/remotion_package/final_reel.mp4 --props=../generated_charts/remotion_package/reel_props.json
 
       - name: Upload Generated Reel Artifact
