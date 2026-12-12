@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-BINANCE SQUARE WRITE-TO-EARN AUTO-BOT V7.2 (FINAL PRODUCTION EDITION)
+BINANCE SQUARE WRITE-TO-EARN AUTO-BOT V7.3 (FINAL PRODUCTION EDITION)
 - Geo-Block Proof Hybrid Market Engine (Futures OI/Funding + Unblocked Vision Orderbook/RVOL)
 - ATR-Protected Deterministic Fact-Lock Math (Zero Hallucination, Zero Parabolic Crashes)
 - Dual-Brain Structured JSON LLM (Gemini 3.8 Flash / 3.5 Flash Lite / 4 Hydrogen -> Cloudflare Llama-3.3-70B -> Fallback)
@@ -823,13 +823,66 @@ def generate_watchlist_tracker_card(day_num: int, items: List[Dict[str, object]]
     return str(out.resolve())
 
 
+def _draw_cartoon_character(ax, char_type: str, cx: float = 0.25, cy: float = 0.45) -> None:
+    """Draws expressive, funny vector crypto-trader cartoon characters (100% headless, zero external assets)."""
+    if char_type == "CARTOON_SWEATING":
+        # Sweating 50x Leverage Wojak face
+        ax.add_patch(mpatches.Circle((cx, cy), 0.145, facecolor="#F5E6D3", edgecolor="#1E293B", linewidth=3.0, zorder=4))
+        # Wide panicked eyes
+        ax.add_patch(mpatches.Circle((cx - 0.05, cy + 0.03), 0.028, facecolor="#FFFFFF", edgecolor="#0F172A", linewidth=2.2, zorder=5))
+        ax.add_patch(mpatches.Circle((cx + 0.05, cy + 0.03), 0.028, facecolor="#FFFFFF", edgecolor="#0F172A", linewidth=2.2, zorder=5))
+        ax.add_patch(mpatches.Circle((cx - 0.05, cy + 0.03), 0.008, facecolor="#0F172A", zorder=6))
+        ax.add_patch(mpatches.Circle((cx + 0.05, cy + 0.03), 0.008, facecolor="#0F172A", zorder=6))
+        # Raised worried eyebrows
+        ax.plot([cx - 0.085, cx - 0.02], [cy + 0.075, cy + 0.095], color="#0F172A", linewidth=3.0, zorder=6)
+        ax.plot([cx + 0.02, cx + 0.085], [cy + 0.095, cy + 0.075], color="#0F172A", linewidth=3.0, zorder=6)
+        # Wavy stressed mouth
+        mx = np.linspace(cx - 0.055, cx + 0.055, 25)
+        my = cy - 0.055 + 0.012 * np.sin((mx - cx) * 90)
+        ax.plot(mx, my, color="#0F172A", linewidth=3.0, zorder=6)
+        # Sweat drops
+        for sx, sy in [(cx + 0.11, cy + 0.08), (cx - 0.115, cy + 0.04), (cx + 0.125, cy - 0.01)]:
+            ax.add_patch(mpatches.Ellipse((sx, sy), 0.022, 0.042, facecolor="#38BDF8", edgecolor="#0284C7", linewidth=1.2, zorder=7))
+        # Red crash candle reflection badge
+        ax.add_patch(mpatches.FancyBboxPatch((cx - 0.08, cy - 0.21), 0.16, 0.055, boxstyle="round,pad=0.006,rounding_size=0.012", facecolor="#F43F5E", edgecolor="none", zorder=7))
+        ax.text(cx, cy - 0.182, "50X LONG", color="#FFFFFF", fontsize=10, fontweight="bold", ha="center", va="center", zorder=8)
+
+    elif char_type == "CARTOON_REKT":
+        # Crying Wojak (Stop Loss Hunted)
+        ax.add_patch(mpatches.Circle((cx, cy), 0.145, facecolor="#EAD8C0", edgecolor="#1E293B", linewidth=3.0, zorder=4))
+        # Sad eyes + waterfalls of tears
+        ax.add_patch(mpatches.Rectangle((cx - 0.072, cy - 0.11), 0.036, 0.135, facecolor="#38BDF8", alpha=0.85, zorder=5))
+        ax.add_patch(mpatches.Rectangle((cx + 0.036, cy - 0.11), 0.036, 0.135, facecolor="#38BDF8", alpha=0.85, zorder=5))
+        ax.plot([cx - 0.075, cx - 0.03], [cy + 0.03, cy + 0.015], color="#0F172A", linewidth=3.2, zorder=6)
+        ax.plot([cx + 0.03, cx + 0.075], [cy + 0.015, cy + 0.03], color="#0F172A", linewidth=3.2, zorder=6)
+        # Open crying mouth
+        ax.add_patch(mpatches.Ellipse((cx, cy - 0.06), 0.075, 0.048, facecolor="#7F1D1D", edgecolor="#0F172A", linewidth=2.5, zorder=6))
+        ax.add_patch(mpatches.FancyBboxPatch((cx - 0.09, cy - 0.21), 0.18, 0.055, boxstyle="round,pad=0.006,rounding_size=0.012", facecolor="#F59E0B", edgecolor="none", zorder=7))
+        ax.text(cx, cy - 0.182, "STOP HUNTED", color="#05080F", fontsize=9.5, fontweight="bold", ha="center", va="center", zorder=8)
+
+    else:  # CARTOON_SMART_FROG
+        # Smug Green Smart-Money Frog wearing cool sunglasses
+        ax.add_patch(mpatches.Ellipse((cx, cy - 0.01), 0.29, 0.24, facecolor="#22C55E", edgecolor="#052E16", linewidth=3.0, zorder=4))
+        # Frog eye bumps
+        ax.add_patch(mpatches.Circle((cx - 0.06, cy + 0.095), 0.052, facecolor="#22C55E", edgecolor="#052E16", linewidth=2.5, zorder=4))
+        ax.add_patch(mpatches.Circle((cx + 0.06, cy + 0.095), 0.052, facecolor="#22C55E", edgecolor="#052E16", linewidth=2.5, zorder=4))
+        # Cool dark sunglasses
+        ax.add_patch(mpatches.FancyBboxPatch((cx - 0.115, cy + 0.055), 0.095, 0.058, boxstyle="round,pad=0.005,rounding_size=0.012", facecolor="#0F172A", edgecolor="#F59E0B", linewidth=2.0, zorder=6))
+        ax.add_patch(mpatches.FancyBboxPatch((cx + 0.02, cy + 0.055), 0.095, 0.058, boxstyle="round,pad=0.005,rounding_size=0.012", facecolor="#0F172A", edgecolor="#F59E0B", linewidth=2.0, zorder=6))
+        ax.plot([cx - 0.02, cx + 0.02], [cy + 0.085, cy + 0.085], color="#F59E0B", linewidth=3.0, zorder=6)
+        # Confident smirk
+        smx = np.linspace(cx - 0.075, cx + 0.085, 25)
+        smy = cy - 0.045 + 0.028 * ((smx - cx) / 0.08) ** 2
+        ax.plot(smx, smy, color="#052E16", linewidth=3.2, zorder=6)
+        ax.add_patch(mpatches.FancyBboxPatch((cx - 0.09, cy - 0.21), 0.18, 0.055, boxstyle="round,pad=0.006,rounding_size=0.012", facecolor="#10B981", edgecolor="none", zorder=7))
+        ax.text(cx, cy - 0.182, "4H SNIPER", color="#05080F", fontsize=10, fontweight="bold", ha="center", va="center", zorder=8)
+
+
 def generate_varied_meme_card(meme: Dict[str, object], mood: str, coin_tag: str, output_path: str) -> str:
     """
-    4-Style Varied Crypto Meme Generator so meme posts never look repetitive:
-      1. SPLIT_VS            — Side-by-side Retail Trap vs Institutional Desk
-      2. EXPECTATION_REALITY — Stacked Top vs Bottom Expectation/Reality meme
-      3. EMOTION_BARS        — Funny Trader Pain / Leverage Reality horizontal bar chart
-      4. TERMINAL_QUOTE      — Bold high-contrast 1-liner viral trader truth card
+    Hybrid 2-Tier Meme Generator (Funny Cartoon Memes + Clean Dark-Mode Branded Cards):
+      Cartoon Styles (~60%): CARTOON_SWEATING, CARTOON_REKT, CARTOON_SMART_FROG
+      Branded Cards (~40%):  SPLIT_VS, EXPECTATION_REALITY, EMOTION_BARS, TERMINAL_QUOTE
     """
     style = str(meme.get("style", "SPLIT_VS"))
     bg_dark, card_bg = "#05080F", "#0F1522"
@@ -840,15 +893,35 @@ def generate_varied_meme_card(meme: Dict[str, object], mood: str, coin_tag: str,
     ax = fig.add_axes([0, 0, 1, 1], facecolor=bg_dark)
     ax.axis("off")
 
-    border_col = {"SPLIT_VS": amber, "EXPECTATION_REALITY": violet, "EMOTION_BARS": cyan, "TERMINAL_QUOTE": crimson}.get(style, amber)
-    ax.add_patch(mpatches.FancyBboxPatch((0.03, 0.04), 0.94, 0.92, boxstyle="round,pad=0.015,rounding_size=0.028", facecolor=card_bg, edgecolor=border_col, linewidth=2.0))
+    border_col = {
+        "CARTOON_SWEATING": crimson,
+        "CARTOON_REKT": amber,
+        "CARTOON_SMART_FROG": emerald,
+        "SPLIT_VS": amber,
+        "EXPECTATION_REALITY": violet,
+        "EMOTION_BARS": cyan,
+        "TERMINAL_QUOTE": crimson,
+    }.get(style, amber)
+
+    ax.add_patch(mpatches.FancyBboxPatch((0.03, 0.04), 0.94, 0.92, boxstyle="round,pad=0.015,rounding_size=0.028", facecolor=card_bg, edgecolor=border_col, linewidth=2.2))
 
     # Top Header
-    ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.84), 0.34, 0.068, boxstyle="round,pad=0.008,rounding_size=0.015", facecolor=border_col, edgecolor="none"))
-    ax.text(0.23, 0.874, f"{meme.get('badge', 'TRADER REALITY')}  •  {mood}", color="#05080F", fontsize=10.5, fontweight="bold", ha="center", va="center")
+    ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.84), 0.36, 0.068, boxstyle="round,pad=0.008,rounding_size=0.015", facecolor=border_col, edgecolor="none"))
+    ax.text(0.24, 0.874, f"{meme.get('badge', 'TRADER MEME')}  •  {mood}", color="#05080F", fontsize=10.5, fontweight="bold", ha="center", va="center")
     ax.text(0.94, 0.874, f"@AlphaPulseDesk  |  {coin_tag}", color=text_muted, fontsize=11, fontweight="bold", ha="right", va="center")
 
-    if style == "SPLIT_VS":
+    if style.startswith("CARTOON_"):
+        # Left side: Expressive Cartoon Character inside spotlight panel
+        ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.22), 0.36, 0.56, boxstyle="round,pad=0.012,rounding_size=0.024", facecolor="#131B2E", edgecolor=border_col, linewidth=1.6))
+        _draw_cartoon_character(ax, style, cx=0.24, cy=0.53)
+
+        # Right side: Comic Speech / Caption Box
+        ax.add_patch(mpatches.FancyBboxPatch((0.46, 0.22), 0.48, 0.56, boxstyle="round,pad=0.015,rounding_size=0.024", facecolor="#161E2E", edgecolor="#2B364A", linewidth=1.5))
+        ax.text(0.495, 0.71, str(meme.get("left_t", "POV:")).upper(), color=border_col, fontsize=13, fontweight="bold")
+        ax.text(0.495, 0.52, textwrap.fill(str(meme["top"]), width=26), color=text_white, fontsize=18.5, fontweight="bold", va="center", linespacing=1.42)
+        ax.text(0.495, 0.28, textwrap.fill(str(meme.get("right_b", "")), width=36), color=text_muted, fontsize=12, fontweight="bold", va="center")
+
+    elif style == "SPLIT_VS":
         ax.text(0.50, 0.76, textwrap.fill(str(meme["top"]), width=48), color=text_white, fontsize=17, fontweight="bold", ha="center", va="center")
         ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.24), 0.41, 0.42, boxstyle="round,pad=0.015,rounding_size=0.022", facecolor="#231017", edgecolor=crimson, linewidth=1.8))
         ax.text(0.265, 0.59, str(meme["left_t"]).upper(), color=crimson, fontsize=12.5, fontweight="bold", ha="center")
@@ -863,11 +936,9 @@ def generate_varied_meme_card(meme: Dict[str, object], mood: str, coin_tag: str,
 
     elif style == "EXPECTATION_REALITY":
         ax.text(0.50, 0.76, textwrap.fill(str(meme["top"]), width=50), color=text_white, fontsize=17, fontweight="bold", ha="center", va="center")
-        # Top Box: Expectation
         ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.48), 0.88, 0.20, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#151D33", edgecolor=cyan, linewidth=1.6))
         ax.text(0.09, 0.62, "EXPECTATION:", color=cyan, fontsize=12, fontweight="bold")
         ax.text(0.09, 0.53, textwrap.fill(str(meme["left_b"]), width=58), color=text_white, fontsize=13.5, fontweight="bold")
-        # Bottom Box: Reality
         ax.add_patch(mpatches.FancyBboxPatch((0.06, 0.23), 0.88, 0.20, boxstyle="round,pad=0.012,rounding_size=0.02", facecolor="#261119", edgecolor=crimson, linewidth=1.6))
         ax.text(0.09, 0.37, "ACTUAL MARKET REALITY:", color=crimson, fontsize=12, fontweight="bold")
         ax.text(0.09, 0.28, textwrap.fill(str(meme["right_b"]), width=58), color=text_white, fontsize=13.5, fontweight="bold")
@@ -1218,6 +1289,49 @@ def build_varied_meme_post(
 ) -> Tuple[Dict[str, object], str, str]:
     """বিভিন্ন ধরনের ৪টি মেমে স্টাইল অটো-রোটেট করে (Split VS, Expectation vs Reality, Emotion Bars, Terminal Quote)।"""
     meme_library = [
+        # 0. FUNNY CARTOON MEMES (High-Engagement Reaction Characters)
+        {
+            "id": "cartoon_sweat_1", "mood": "ANY", "style": "CARTOON_SWEATING", "badge": "TRADER MEME",
+            "left_t": "POV: 50X LEVERAGE",
+            "top": "When you open a 50x long and the 1-minute candle instantly turns red",
+            "right_b": "Heart rate: 180 BPM  |  Stop Loss: 'Mental'",
+            "punch": "If a 0.5% wick makes you sweat, your position size is too big.",
+        },
+        {
+            "id": "cartoon_sweat_2", "mood": "PUMP", "style": "CARTOON_SWEATING", "badge": "FOMO ALERT",
+            "left_t": "POV: CHASING GREEN",
+            "top": "Buying a +14% vertical green candle right into 4H supply resistance",
+            "right_b": "Market makers: 'Thank you for the exit liquidity.'",
+            "punch": "Never buy the top of a breakout without a clean retest.",
+        },
+        {
+            "id": "cartoon_rekt_1", "mood": "DUMP", "style": "CARTOON_REKT", "badge": "LIQUIDITY SWEEP",
+            "left_t": "EVERY SINGLE TIME:",
+            "top": "Price hits my stop loss to the exact penny, then immediately pumps +12%",
+            "right_b": "Your stop loss was sitting right inside the obvious retail pool.",
+            "punch": "Wait for the sweep FIRST, then enter on the 4H reclaim.",
+        },
+        {
+            "id": "cartoon_rekt_2", "mood": "CHOP", "style": "CARTOON_REKT", "badge": "CHOP VICTIM",
+            "left_t": "SIDEWAYS MARKET:",
+            "top": "Getting stopped out on a long AND a short inside the exact same 1% range",
+            "right_b": "Low volume chop exists solely to drain impatient accounts.",
+            "punch": "No clean RVOL expansion = no trade. Protect your capital.",
+        },
+        {
+            "id": "cartoon_frog_1", "mood": "ANY", "style": "CARTOON_SMART_FROG", "badge": "SMART MONEY",
+            "left_t": "DISCIPLINED DESK:",
+            "top": "Calmly sipping coffee while waiting for the 4H candle close & 1.5x RVOL",
+            "right_b": "Zero stress. Defined invalidation. Clean Risk-to-Reward.",
+            "punch": "Patience transfers margin from panicked retail to calm desks.",
+        },
+        {
+            "id": "cartoon_frog_2", "mood": "PUMP", "style": "CARTOON_SMART_FROG", "badge": "4H SNIPER",
+            "left_t": "STRUCTURE > HYPE:",
+            "top": "Everyone yelling 'TO THE MOON' on 5m charts while you already took TP1",
+            "right_b": "Plan the trade before the move, execute without emotion.",
+            "punch": "Boring execution builds the most exciting equity curve.",
+        },
         # 1. SPLIT_VS
         {
             "id": "vs_pump_1", "mood": "PUMP", "style": "SPLIT_VS", "badge": "RETAIL vs DESK",
@@ -1282,11 +1396,30 @@ def build_varied_meme_post(
         },
     ]
 
-    # Prefer matching mood or ANY, avoid recent meme IDs and last meme style
+    # 3-Way Weekly Rotation:
+    # 1) Cartoon Memes (CARTOON_*)
+    # 2) Comparison / Dual-Block Memes (SPLIT_VS, EXPECTATION_REALITY)
+    # 3) Dark-Mode Branded Cards (EMOTION_BARS, TERMINAL_QUOTE)
+    def _meme_tier(st: str) -> str:
+        if st.startswith("CARTOON_"):
+            return "CARTOON"
+        if st in ("SPLIT_VS", "EXPECTATION_REALITY"):
+            return "DUAL_COMIC"
+        return "DARK_BRANDED"
+
     last_style = recent_styles[-1] if recent_styles else ""
+    last_tier = _meme_tier(last_style) if last_style else ""
     pool = [m for m in meme_library if m["mood"] in (mood, "ANY") and m["id"] not in recent_memes]
+
+    # Pick tier least used recently (or different from last_tier)
+    recent_tiers = [_meme_tier(s) for s in recent_styles[-3:]]
+    all_tiers = ["CARTOON", "DUAL_COMIC", "DARK_BRANDED"]
+    unused_or_rare = [t for t in all_tiers if t != last_tier] or all_tiers
+    target_tier = min(unused_or_rare, key=lambda t: recent_tiers.count(t))
+
+    preferred = [m for m in pool if _meme_tier(str(m["style"])) == target_tier and m["style"] != last_style]
     diff_style = [m for m in pool if m["style"] != last_style]
-    picked = random.choice(diff_style or pool or meme_library)
+    picked = random.choice(preferred or diff_style or pool or meme_library)
 
     btc_p = format_price(float(btc_snap.get("last_price", 0.0)))
     btc_chg = float(btc_snap.get("change_24h", 0.0))
@@ -1705,7 +1838,7 @@ def run_single_cycle(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Binance Square V7.2 Auto-Bot (5 Posts/Day + 4-Style Memes + 4-Format Remotion Reels)")
+    parser = argparse.ArgumentParser(description="Binance Square V7.3 Auto-Bot (5 Posts/Day + 4-Style Memes + 4-Format Remotion Reels)")
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--format", choices=["FUTURES_ORDERFLOW_SETUP", "TOP3_MARKET_RADAR", "WATCHLIST_TRACKER", "MEME_POST", "CATALYST_OR_DEBATE", "REEL_PACKAGE"])
