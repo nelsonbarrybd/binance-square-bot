@@ -1,18 +1,26 @@
-name: Binance Square V6.1 Orderflow & Radar Bot
+name: Binance Square V7.2 AutoDesk (5 Posts/Day + Varied Memes + 4-Format Reels)
 
 on:
   schedule:
-    # ১. Asian Session Momentum (02:15 UTC -> সকাল ০৮:১৫ BST)
+    # 1. Asian Session Setup / Radar (02:15 UTC -> সকাল ০৮:১৫ BST)
     - cron: '15 2 * * *'
-    # ২. London Open Liquidity (08:25 UTC -> দুপুর ০২:২৫ BST)
-    - cron: '25 8 * * *'
-    # ৩. US & London Overlap Peak (14:35 UTC -> রাত ০৮:৩৫ BST)
-    - cron: '35 14 * * *'
+    # 2. Mid-Day Altcoin Setup / Radar (07:30 UTC -> দুপুর ০১:৩০ BST)
+    - cron: '30 7 * * *'
+    # 3. Daily Varied Meme Post (10:30 UTC -> বিকেল ০৪:৩০ BST)
+    - cron: '30 10 * * *'
+    # 4. 30-Day 4H Watchlist Tracker (13:30 UTC -> সন্ধ্যা ০৭:৩০ BST)
+    - cron: '30 13 * * *'
+    # 5. Night Flagship Setup + Auto-Rotating 4-Format Remotion Reel (15:35 UTC -> রাত ০৯:৩৫ BST)
+    - cron: '35 15 * * *'
 
   workflow_dispatch:
     inputs:
       force_format:
-        description: 'Optional pillar (FUTURES_ORDERFLOW_SETUP, TOP3_MARKET_RADAR, CATALYST_OR_DEBATE)'
+        description: 'Optional pillar (FUTURES_ORDERFLOW_SETUP, TOP3_MARKET_RADAR, WATCHLIST_TRACKER, MEME_POST, CATALYST_OR_DEBATE, REEL_PACKAGE)'
+        required: false
+        default: ''
+      force_reel_format:
+        description: 'Optional Reel format (TOP3_COUNTDOWN, BREAKING_NEWS, PSYCHOLOGY_VS, SNIPER_4H)'
         required: false
         default: ''
 
@@ -23,7 +31,7 @@ concurrency:
 jobs:
   publish-square-post:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -31,7 +39,7 @@ jobs:
       - name: Anti-Bot Random Timing Jitter (Scheduled Runs Only)
         if: github.event_name == 'schedule'
         run: |
-          DELAY=$((RANDOM % 420))
+          DELAY=$((RANDOM % 300))
           echo "Waiting ${DELAY}s for natural cadence..."
           sleep "$DELAY"
 
@@ -45,12 +53,14 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Restore Bot Anti-Repetition Memory Cache
+      - name: Restore Bot Memory, Meme Rotation & 30-Day Tracker Cache
         uses: actions/cache/restore@v4
         with:
           path: bot_memory.json
-          key: square-bot-memory-v61-${{ github.run_id }}
+          key: square-bot-memory-v72-${{ github.run_id }}
           restore-keys: |
+            square-bot-memory-v72-
+            square-bot-memory-v70-
             square-bot-memory-v61-
 
       - name: Install Python Chart Libraries
@@ -70,12 +80,28 @@ jobs:
           mkdir -p square-post
           cp -r temp-hub/skills/binance/square-post/* square-post/
           rm -rf temp-hub
-          ls -la square-post/scripts
 
-      - name: Generate & Publish V6.1 Post
+      - name: Determine Scheduled Slot Format
+        id: slot
+        run: |
+          if [ -n "${{ github.event.inputs.force_format }}" ]; then
+            echo "format=${{ github.event.inputs.force_format }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "30 10 * * *" ]; then
+            echo "format=MEME_POST" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "30 13 * * *" ]; then
+            echo "format=WATCHLIST_TRACKER" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "35 15 * * *" ]; then
+            echo "format=REEL_PACKAGE" >> "$GITHUB_OUTPUT"
+          else
+            echo "format=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate & Publish V7.2 Post
         env:
           BINANCE_SQUARE_OPENAPI_KEY: ${{ secrets.BINANCE_SQUARE_OPENAPI_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_TTS_VOICE: "Charon"
+          GEMINI_TTS_TEMP: "0.85"
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CF_TEXT_MODEL: "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
@@ -83,17 +109,40 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
           SQUARE_SKILL_DIR: square-post
-          FORCE_FORMAT: ${{ github.event.inputs.force_format }}
+          FORCE_FORMAT: ${{ steps.slot.outputs.format }}
+          FORCE_REEL_FORMAT: ${{ github.event.inputs.force_reel_format }}
         run: |
+          ARGS=("--once" "--square-skill-dir" "square-post")
           if [ -n "$FORCE_FORMAT" ]; then
-            python binance_square_autobot.py --once --square-skill-dir square-post --format "$FORCE_FORMAT"
-          else
-            python binance_square_autobot.py --once --square-skill-dir square-post
+            ARGS+=("--format" "$FORCE_FORMAT")
           fi
+          if [ -n "$FORCE_REEL_FORMAT" ]; then
+            ARGS+=("--reel-format" "$FORCE_REEL_FORMAT")
+          fi
+          python binance_square_autobot.py "${ARGS[@]}"
+
+      - name: Render Remotion 9:16 Reel (if remotion_reels/ exists)
+        if: steps.slot.outputs.format == 'REEL_PACKAGE' && hashFiles('remotion_reels/package.json') != ''
+        run: |
+          mkdir -p remotion_reels/public
+          if [ -f generated_charts/remotion_package/voiceover.wav ]; then
+            cp generated_charts/remotion_package/voiceover.wav remotion_reels/public/voiceover.wav
+          fi
+          cd remotion_reels
+          npm ci
+          npx remotion render AlphaPulseReel ../generated_charts/remotion_package/AlphaPulse_Reel_9x16.mp4 --props=../generated_charts/remotion_package/reel_props.json
+
+      - name: Upload Generated Reel Artifact
+        if: steps.slot.outputs.format == 'REEL_PACKAGE'
+        uses: actions/upload-artifact@v4
+        with:
+          name: alphapulse-reel-package-${{ github.run_id }}
+          path: generated_charts/remotion_package/
+          if-no-files-found: ignore
 
       - name: Save Updated Bot Memory Cache
         if: always()
         uses: actions/cache/save@v4
         with:
           path: bot_memory.json
-          key: square-bot-memory-v61-${{ github.run_id }}
+          key: square-bot-memory-v72-${{ github.run_id }}
